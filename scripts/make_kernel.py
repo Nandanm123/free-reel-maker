@@ -16,7 +16,8 @@ marker = "JOB = {}  # filled in by scripts/make_kernel.py"
 for c in nb["cells"]:
     src = "".join(c["source"]) if isinstance(c["source"], list) else c["source"]
     if marker in src:
-        c["source"] = src.replace(marker, "JOB = " + json.dumps(job, ensure_ascii=False))
+        # repr, not json.dumps: JSON false/true/null are not valid Python
+        c["source"] = src.replace(marker, "JOB = " + repr(job))
         break
 else:
     sys.exit("marker not found in kaggle/reel_maker.ipynb")
