@@ -40,8 +40,28 @@ def add_from_issue(path):
     m = re.search(r"```json\s*(\{.*?\})\s*```", body, re.S)
     if not m:
         sys.exit("no ```json``` block in the issue")
-    days = json.loads(m.group(1)).get("days", [])
+    data = json.loads(m.group(1))
     q = load()
+    if "reel" in data:  # chat page: one reel now, optional reference video attached to the issue
+        r = data["reel"]
+        prompt = str(r.get("prompt", "")).strip()[:2000]
+        if not prompt:
+            sys.exit("empty prompt")
+        vids = re.findall(r"https://github\.com/user-attachments/(?:assets|files)/[\w\-./]+", body)
+        d = today()
+        item = {"id": f"{d.isoformat()}-{len(q['items']) + 1}", "date": d.isoformat(), "run": "now",
+                "theme": THEMES.get(str(r.get("theme", "")).strip().lower(), str(r.get("theme", "AI"))[:40]),
+                "title": str(r.get("title", ""))[:120], "prompt": prompt,
+                "scenes": [s.strip()[:600] for s in prompt.splitlines() if s.strip()][:5],
+                "ref_video": vids[0] if vids else "", "use_ref_audio": bool(r.get("use_ref_audio")),
+                "req": str(r.get("req", ""))[:40], "status": "queued",
+                "added": dt.datetime.now(IST).isoformat(timespec="minutes")}
+        q["items"].append(item)
+        save(q)
+        print(f"- {item['theme']} · {item['title'] or item['scenes'][0][:60]} · reference video: {'yes' if item['ref_video'] else 'no'}")
+        Path("/tmp/now_id").write_text(item["id"])
+        return
+    days = data.get("days", [])
     pending = [i["date"] for i in q["items"] if i["status"] in ("queued", "running")]
     # first free date: tomorrow-or-later weekday, after every date already taken
     last = max([dt.date.fromisoformat(x) for x in pending] + [today()])
