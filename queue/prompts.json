@@ -30,6 +30,22 @@
       "status": "running",
       "added": "2026-12-07T15:38+05:30",
       "updated": "2026-12-07T15:41+05:30"
+    },
+    {
+      "id": "2026-12-07-3",
+      "date": "2026-12-07",
+      "run": "now",
+      "theme": "AI",
+      "title": "AI agents plan your trip",
+      "prompt": "A glowing AI robot assistant planning a whole trip on floating holographic screens in a neon-lit city at night",
+      "scenes": [
+        "A glowing AI robot assistant planning a whole trip on floating holographic screens in a neon-lit city at night"
+      ],
+      "ref_video": "",
+      "use_ref_audio": false,
+      "req": "rmxd591pmre0o",
+      "status": "queued",
+      "added": "2026-12-07T16:15+05:30"
     }
   ]
 }
