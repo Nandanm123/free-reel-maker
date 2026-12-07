@@ -65,13 +65,17 @@ jobs:
             echo "$(date -u +%H:%M) $S"
             kaggle kernels logs "$KAGGLE_USERNAME/$KERNEL_SLUG" > /tmp/kaggle.log 2>/dev/null || true
             python3 scripts/progress.py "${{ steps.pick.outputs.id }}" "$S" /tmp/kaggle.log || true
-            # Still queued after 20 min: push the same notebook again (Kaggle staff advise cancel + retry).
-            if [ "$i" = 10 ] || [ "$i" = 30 ]; then
-              case "$S" in *QUEUED*|*queued*) echo "still queued, pushing again"; kaggle kernels push -p build/kernel || true ;; esac
+            # Still queued after 8, 20, 40 or 60 min: push the same notebook again (a fresh push often starts at once) (Kaggle staff advise cancel + retry).
+            if [ "$i" = 4 ] || [ "$i" = 10 ] || [ "$i" = 20 ] || [ "$i" = 30 ]; then
+              case "$S" in *QUEUED*|*queued*) echo "still queued, pushing again"; kaggle kernels push -p build/kernel || true; REPUSH=$i ;; esac
+            fi
+            # A re-push cancels the old queued version, so a CANCEL right after it is expected, not a failure.
+            if [ -n "${REPUSH:-}" ] && [ $((i - REPUSH)) -le 2 ]; then
+              case "$S" in *CANCEL*|*cancel*) echo "old version cancelled by re-push, still waiting"; continue ;; esac
             fi
             case "$S" in
-              *COMPLETE*) exit 0 ;;
-              *ERROR*|*CANCEL*) echo "Kaggle run failed: $S"; exit 1 ;;
+              *COMPLETE*|*complete*) exit 0 ;;
+              *ERROR*|*CANCEL*|*error*|*cancel*) echo "Kaggle run failed: $S"; exit 1 ;;
             esac
           done
           echo "timed out waiting for Kaggle"; exit 1
