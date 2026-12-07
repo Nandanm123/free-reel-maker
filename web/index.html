@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Reel Maker – Prompt Queue</title>
+<style>
+  /* Colours follow Open Generative AI's studio theme (tailwind.config.js: app-bg, panel-bg, card-bg, primary). */
+  :root { --bg:#050505; --panel:#0a0a0a; --card:#141414; --line:#262626; --primary:#22d3ee; --primary-h:#06b6d4;
+          --text:#f4f4f5; --secondary:#a1a1aa; --muted:#52525b; --ok:#84cc16; --warn:#f59e0b; --bad:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 Inter, system-ui, -apple-system, sans-serif; }
+  header { padding:20px 24px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .dot { width:10px; height:10px; border-radius:50%; background:var(--primary); box-shadow:0 0 20px rgba(34,211,238,.4); }
+  header .sub { color:var(--secondary); font-size:13px; }
+  main { max-width:960px; margin:0 auto; padding:24px; display:grid; gap:24px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:1rem; padding:20px; }
+  h2 { font-size:15px; margin:0 0 12px; color:var(--secondary); text-transform:uppercase; letter-spacing:.06em; }
+  .day { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; display:grid; gap:8px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  label { font-size:12px; color:var(--secondary); }
+  input, select, textarea { background:#0d0d0d; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
+  textarea { width:100%; min-height:96px; resize:vertical; }
+  input[type=text] { flex:1; min-width:180px; }
+  button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:999px; padding:8px 16px; font:inherit; cursor:pointer; }
+  button.primary { background:var(--primary); color:#031016; border-color:var(--primary); font-weight:600; }
+  button.primary:hover { background:var(--primary-h); }
+  button.link { background:none; border:none; color:var(--bad); padding:4px 8px; }
+  .hint { color:var(--muted); font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--secondary); font-weight:500; }
+  .pill { font-size:12px; border-radius:999px; padding:2px 8px; border:1px solid var(--line); }
+  .queued { color:var(--primary); } .done { color:var(--ok); } .failed { color:var(--bad); } .running { color:var(--warn); }
+  #bulk { min-height:140px; }
+  a { color:var(--primary); }
+</style>
+</head>
+<body>
+<header><span class="dot"></span><h1>Free Reel Maker</h1>
+  <span class="sub">Paste prompts for the coming weekdays. One reel each weekday morning, emailed to you for approval.</span></header>
+<main>
+  <section>
+    <h2>1 · Add days</h2>
+    <div id="days"></div>
+    <div class="row">
+      <button id="add">+ Add a day</button>
+      <button id="add5">+ Add a week (5 days)</button>
+      <span class="hint">Each line in "Scenes" becomes one shot (1–5 lines). A single line is expanded into 4 shots automatically.</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Or paste a block</h2>
+    <textarea id="bulk" placeholder="Theme: AI&#10;Title: Agents that book your travel&#10;A robot hand stamping a passport in neon light&#10;A holographic globe spinning above a desk&#10;---&#10;Theme: Astrology&#10;Title: Saturn return explained&#10;Saturn's rings glowing over a night desert"></textarea>
+    <div class="row"><button id="parse">Turn block into days</button>
+      <span class="hint">Days are separated by a line with <code>---</code>. Lines starting with <code>Theme:</code> and <code>Title:</code> are optional.</span></div>
+  </section>
+
+  <section>
+    <h2>2 · Send to the queue</h2>
+    <p class="hint">This opens a pre-filled GitHub issue in your repo. Click <b>Submit new issue</b> there; a GitHub Action adds the days to
+      <code>queue/prompts.json</code> and closes the issue. No token is stored on this page.</p>
+    <div class="row"><button class="primary" id="send">Send to queue on GitHub</button><span id="sendmsg" class="hint"></span></div>
+  </section>
+
+  <section>
+    <h2>Current queue</h2>
+    <div id="queue" class="hint">Loading…</div>
+  </section>
+</main>
+
+<script>
+const REPO = (() => {               // works on <owner>.github.io/<repo>/ ; falls back to the default repo
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+  const repo = location.pathname.split('/').filter(Boolean)[0];
+  return m && repo ? `${m[1]}/${repo}` : 'Nandanm123/free-reel-maker';
+})();
+const THEMES = ['AI', 'Astrology', 'Bhagavad Gita'];
+const ROTATION = ['AI', 'Astrology', 'Bhagavad Gita', 'AI', 'Astrology'];   // build plan, section 6
+let queue = { items: [] };
+
+function el(tag, attrs = {}, kids = []) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === 'text' ? e.textContent = v : e.setAttribute(k, v);
+  for (const k of [].concat(kids)) e.append(k);
+  return e;
+}
+function nextTheme() {
+  const all = [...queue.items.filter(i => i.status === 'queued'), ...readDays()];
+  if (!all.length) return ROTATION[0];
+  const last = all[all.length - 1].theme;
+  return THEMES[(THEMES.indexOf(last) + 1) % THEMES.length] || ROTATION[0];
+}
+function addDay(d = {}) {
+  const theme = el('select', {}, THEMES.map(t => el('option', { value: t, text: t })));
+  theme.value = d.theme || nextTheme();
+  const title = el('input', { type: 'text', placeholder: 'Title (optional, used for the email and file name)' });
+  title.value = d.title || '';
+  const scenes = el('textarea', { placeholder: 'One scene per line, e.g.\nA glowing neural network floating above a city at dawn\nClose-up of circuits pulsing with light' });
+  scenes.value = (d.scenes || []).join('\n');
+  const rm = el('button', { class: 'link', text: 'Remove' });
+  const card = el('div', { class: 'day' }, [el('div', { class: 'row' }, [el('label', { text: 'Theme' }), theme, title, rm]), scenes]);
+  rm.onclick = () => card.remove();
+  document.getElementById('days').append(card);
+}
+function readDays() {
+  return [...document.querySelectorAll('#days .day')].map(c => ({
+    theme: c.querySelector('select').value,
+    title: c.querySelector('input').value.trim(),
+    scenes: c.querySelector('textarea').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5),
+  })).filter(d => d.scenes.length);
+}
+document.getElementById('add').onclick = () => addDay();
+document.getElementById('add5').onclick = () => { for (let i = 0; i < 5; i++) addDay(); };
+document.getElementById('parse').onclick = () => {
+  const text = document.getElementById('bulk').value;
+  for (const block of text.split(/^\s*---\s*$/m)) {
+    const d = { scenes: [] };
+    for (const raw of block.split('\n')) {
+      const line = raw.trim(); if (!line) continue;
+      const m = line.match(/^(theme|title)\s*:\s*(.*)$/i);
+      if (m && m[1].toLowerCase() === 'theme') d.theme = THEMES.find(t => t.toLowerCase().startsWith(m[2].toLowerCase().slice(0, 4))) || m[2];
+      else if (m) d.title = m[2];
+      else d.scenes.push(line);
+    }
+    if (d.scenes.length) addDay(d);
+  }
+  document.getElementById('bulk').value = '';
+};
+document.getElementById('send').onclick = () => {
+  const days = readDays(), msg = document.getElementById('sendmsg');
+  if (!days.length) { msg.textContent = 'Add at least one day with a scene first.'; return; }
+  const body = 'Add these days to the reel queue.\n\n```json\n' + JSON.stringify({ days }, null, 1) + '\n```\n';
+  const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('[queue] ' + days.length + ' day(s)')}&body=${encodeURIComponent(body)}`;
+  if (url.length > 7500) { msg.textContent = 'Too long for one issue: send fewer days at a time.'; return; }
+  window.open(url, '_blank');
+  msg.textContent = 'Opened GitHub. Submit the issue there; the queue below updates within a minute or two.';
+};
+async function loadQueue() {
+  const box = document.getElementById('queue');
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/queue/prompts.json?t=${Date.now()}`);
+    queue = await r.json();
+  } catch (e) { box.textContent = 'Could not load the queue: ' + e.message; return; }
+  if (!queue.items.length) { box.textContent = 'The queue is empty.'; return; }
+  const rows = queue.items.slice().reverse().slice(0, 30).map(i => el('tr', {}, [
+    el('td', { text: i.date || '' }), el('td', { text: i.theme }),
+    el('td', {}, [el('div', { text: i.title || i.scenes[0] }), el('div', { class: 'hint', text: i.scenes.length + ' scene(s)' })]),
+    el('td', {}, [el('span', { class: 'pill ' + i.status, text: i.status })]),
+    el('td', {}, i.reel_url ? [el('a', { href: i.reel_url, text: 'reel' })] : []),
+  ]));
+  box.replaceChildren(el('table', {}, [el('tr', {}, ['Date', 'Theme', 'Prompt', 'Status', ''].map(h => el('th', { text: h }))), ...rows]));
+}
+loadQueue().then(() => addDay());
+</script>
+</body>
+</html>
