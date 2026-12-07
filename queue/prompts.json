@@ -1,1 +1,18 @@
-{"version": 1, "items": []}
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "2026-12-08-1",
+      "date": "2026-12-08",
+      "theme": "AI",
+      "title": "AI agents now do the busywork",
+      "scenes": [
+        "A glowing humanoid AI assistant sorting floating holographic tasks above a desk in a dark studio",
+        "Close-up of robotic fingers typing on a translucent keyboard, sparks of light",
+        "A city skyline at dawn where streams of data flow between buildings like rivers of light"
+      ],
+      "status": "queued",
+      "added": "2026-12-07T15:22+05:30"
+    }
+  ]
+}
