@@ -3,157 +3,304 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Free Reel Maker – Prompt Queue</title>
+<title>Free Reel Maker</title>
 <style>
-  /* Colours follow Open Generative AI's studio theme (tailwind.config.js: app-bg, panel-bg, card-bg, primary). */
-  :root { --bg:#050505; --panel:#0a0a0a; --card:#141414; --line:#262626; --primary:#22d3ee; --primary-h:#06b6d4;
-          --text:#f4f4f5; --secondary:#a1a1aa; --muted:#52525b; --ok:#84cc16; --warn:#f59e0b; --bad:#f87171; }
+  :root { --bg:#f6f4ee; --panel:#fffdf8; --ink:#1f1d1a; --soft:#6b665e; --line:#e6e1d6; --accent:#c96442; --accent-h:#b4553a;
+          --chip:#efebe2; --ok:#3f7d3a; --bad:#b3412f; --you:#ece7dc; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#1d1c1a; --panel:#262522; --ink:#ece8df; --soft:#a49e93; --line:#3a3833; --chip:#302e2a; --you:#34322d; }
+  }
   * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 Inter, system-ui, -apple-system, sans-serif; }
-  header { padding:20px 24px; border-bottom:1px solid var(--line); background:var(--panel); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  header h1 { font-size:18px; margin:0; }
-  header .dot { width:10px; height:10px; border-radius:50%; background:var(--primary); box-shadow:0 0 20px rgba(34,211,238,.4); }
-  header .sub { color:var(--secondary); font-size:13px; }
-  main { max-width:960px; margin:0 auto; padding:24px; display:grid; gap:24px; }
-  section { background:var(--panel); border:1px solid var(--line); border-radius:1rem; padding:20px; }
-  h2 { font-size:15px; margin:0 0 12px; color:var(--secondary); text-transform:uppercase; letter-spacing:.06em; }
-  .day { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; display:grid; gap:8px; }
-  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-  label { font-size:12px; color:var(--secondary); }
-  input, select, textarea { background:#0d0d0d; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
-  textarea { width:100%; min-height:96px; resize:vertical; }
-  input[type=text] { flex:1; min-width:180px; }
-  button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:999px; padding:8px 16px; font:inherit; cursor:pointer; }
-  button.primary { background:var(--primary); color:#031016; border-color:var(--primary); font-weight:600; }
-  button.primary:hover { background:var(--primary-h); }
-  button.link { background:none; border:none; color:var(--bad); padding:4px 8px; }
-  .hint { color:var(--muted); font-size:12px; }
-  table { width:100%; border-collapse:collapse; font-size:14px; }
-  td, th { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--secondary); font-weight:500; }
-  .pill { font-size:12px; border-radius:999px; padding:2px 8px; border:1px solid var(--line); }
-  .queued { color:var(--primary); } .done { color:var(--ok); } .failed { color:var(--bad); } .running { color:var(--warn); }
-  #bulk { min-height:140px; }
-  a { color:var(--primary); }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+         display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:10px; padding:14px 20px; }
+  .logo { width:28px; height:28px; border-radius:8px; background:conic-gradient(from 210deg, #c96442, #e0a458, #c96442); display:grid; place-items:center; color:#fff; font-weight:700; font-size:14px; }
+  header b { font-size:16px; letter-spacing:.01em; }
+  header nav { margin-left:auto; display:flex; gap:6px; }
+  header nav button { background:none; border:1px solid transparent; color:var(--soft); padding:6px 12px; border-radius:999px; cursor:pointer; font:inherit; font-size:14px; }
+  header nav button.on, header nav button:hover { border-color:var(--line); color:var(--ink); background:var(--panel); }
+  main { flex:1; overflow:auto; }
+  .wrap { max-width:760px; margin:0 auto; padding:0 20px 24px; }
+  /* welcome */
+  #welcome { padding-top:9vh; text-align:center; }
+  #welcome h1 { font-family:ui-serif, Georgia, "Times New Roman", serif; font-weight:400; font-size:clamp(30px, 4.6vw, 44px); margin:0 0 10px; }
+  #welcome h1 span { color:var(--accent); }
+  #welcome p { color:var(--soft); margin:0 auto 26px; max-width:560px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin-top:18px; }
+  .chip { background:var(--chip); border:1px solid var(--line); color:var(--ink); border-radius:999px; padding:7px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  .chip:hover { border-color:var(--accent); }
+  /* chat */
+  #thread { display:flex; flex-direction:column; gap:18px; padding-top:20px; }
+  .msg { max-width:88%; }
+  .msg.you { align-self:flex-end; background:var(--you); padding:12px 16px; border-radius:18px 18px 4px 18px; white-space:pre-wrap; }
+  .msg.bot { align-self:flex-start; display:flex; gap:12px; }
+  .msg.bot .logo { flex:none; margin-top:2px; }
+  .msg.bot .body { padding-top:3px; }
+  .meta { color:var(--soft); font-size:13px; margin-top:6px; }
+  .tag { display:inline-block; font-size:12px; border:1px solid var(--line); border-radius:999px; padding:1px 9px; margin-right:6px; color:var(--soft); }
+  .status { display:flex; align-items:center; gap:10px; color:var(--soft); font-size:14px; margin-top:8px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--accent); animation:pulse 1.4s infinite ease-in-out; }
+  @keyframes pulse { 50% { opacity:.25; transform:scale(.7); } }
+  .steps { list-style:none; padding:0; margin:10px 0 0; font-size:14px; }
+  .steps li { padding:3px 0 3px 24px; position:relative; color:var(--soft); }
+  .steps li::before { content:""; position:absolute; left:4px; top:10px; width:9px; height:9px; border-radius:50%; border:2px solid var(--line); }
+  .steps li.done { color:var(--ink); } .steps li.done::before { background:var(--ok); border-color:var(--ok); }
+  .steps li.now { color:var(--ink); } .steps li.now::before { border-color:var(--accent); animation:pulse 1.4s infinite; }
+  video.reel { width:min(320px, 80vw); aspect-ratio:9/16; border-radius:16px; background:#000; display:block; margin-top:10px; box-shadow:0 10px 30px rgba(0,0,0,.18); }
+  .refprev { width:120px; aspect-ratio:9/16; object-fit:cover; border-radius:10px; display:block; margin-top:8px; background:#000; }
+  a { color:var(--accent); }
+  .btn { background:var(--accent); color:#fff; border:none; border-radius:10px; padding:9px 16px; font:inherit; font-size:14px; cursor:pointer; text-decoration:none; display:inline-block; }
+  .btn:hover { background:var(--accent-h); }
+  .btn.ghost { background:none; color:var(--ink); border:1px solid var(--line); }
+  /* composer */
+  footer { padding:10px 20px 18px; }
+  .composer { max-width:760px; margin:0 auto; background:var(--panel); border:1px solid var(--line); border-radius:20px; box-shadow:0 4px 20px rgba(0,0,0,.06); padding:12px 12px 10px 16px; }
+  .composer textarea { width:100%; border:none; outline:none; resize:none; background:transparent; color:var(--ink); font:inherit; min-height:52px; max-height:220px; }
+  .bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .bar select, .bar input[type=text] { background:var(--chip); border:1px solid var(--line); color:var(--ink); border-radius:999px; padding:6px 12px; font:inherit; font-size:14px; }
+  .bar input[type=text] { min-width:160px; flex:1; }
+  .attach { display:inline-flex; align-items:center; gap:6px; background:var(--chip); border:1px solid var(--line); border-radius:999px; padding:6px 12px; font-size:14px; cursor:pointer; }
+  .attach input { display:none; }
+  .send { margin-left:auto; width:38px; height:38px; border-radius:12px; border:none; background:var(--accent); color:#fff; font-size:18px; cursor:pointer; }
+  .send:disabled { opacity:.4; cursor:default; }
+  .fine { max-width:760px; margin:8px auto 0; color:var(--soft); font-size:12px; text-align:center; }
+  .refline { display:none; align-items:center; gap:10px; font-size:13px; color:var(--soft); margin:6px 0 4px; }
+  .refline.on { display:flex; }
+  /* gallery & week */
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:16px; padding-top:20px; }
+  .grid video { width:100%; aspect-ratio:9/16; border-radius:14px; background:#000; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; margin-top:16px; }
+  .card textarea { width:100%; min-height:150px; background:var(--bg); color:var(--ink); border:1px solid var(--line); border-radius:10px; padding:10px; font:inherit; }
+  table { width:100%; border-collapse:collapse; font-size:14px; } td, th { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); }
+  header b, header nav button { white-space:nowrap; }
+  @media (max-width:480px) { header { padding:12px 12px; gap:8px; } header b { font-size:14px; } header nav button { padding:5px 8px; font-size:13px; } }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
-<header><span class="dot"></span><h1>Free Reel Maker</h1>
-  <span class="sub">Paste prompts for the coming weekdays. One reel each weekday morning, emailed to you for approval.</span></header>
-<main>
-  <section>
-    <h2>1 · Add days</h2>
-    <div id="days"></div>
-    <div class="row">
-      <button id="add">+ Add a day</button>
-      <button id="add5">+ Add a week (5 days)</button>
-      <span class="hint">Each line in "Scenes" becomes one shot (1–5 lines). A single line is expanded into 4 shots automatically.</span>
+<header>
+  <div class="logo">R</div><b>Free Reel Maker</b>
+  <nav><button data-view="chat" class="on">Create</button><button data-view="gallery">Reels</button><button data-view="week">Plan the week</button></nav>
+</header>
+
+<main id="main">
+  <section id="view-chat" class="wrap">
+    <div id="welcome">
+      <h1>Welcome. What reel shall we make <span>today</span>?</h1>
+      <p>Describe your idea and, if you like, add a reference video whose style, pacing and music you want to follow.
+         It's made on Kaggle's free GPU and plays right here when it's ready, usually in 45–60 minutes.</p>
+      <div class="chips" id="examples"></div>
     </div>
+    <div id="thread"></div>
   </section>
 
-  <section>
-    <h2>Or paste a block</h2>
-    <textarea id="bulk" placeholder="Theme: AI&#10;Title: Agents that book your travel&#10;A robot hand stamping a passport in neon light&#10;A holographic globe spinning above a desk&#10;---&#10;Theme: Astrology&#10;Title: Saturn return explained&#10;Saturn's rings glowing over a night desert"></textarea>
-    <div class="row"><button id="parse">Turn block into days</button>
-      <span class="hint">Days are separated by a line with <code>---</code>. Lines starting with <code>Theme:</code> and <code>Title:</code> are optional.</span></div>
+  <section id="view-gallery" class="wrap" hidden>
+    <div class="grid" id="grid"></div>
+    <p class="meta" id="gridnote"></p>
   </section>
 
-  <section>
-    <h2>2 · Send to the queue</h2>
-    <p class="hint">This opens a pre-filled GitHub issue in your repo. Click <b>Submit new issue</b> there; a GitHub Action adds the days to
-      <code>queue/prompts.json</code> and closes the issue. No token is stored on this page.</p>
-    <div class="row"><button class="primary" id="send">Send to queue on GitHub</button><span id="sendmsg" class="hint"></span></div>
-  </section>
-
-  <section>
-    <h2>Current queue</h2>
-    <div id="queue" class="hint">Loading…</div>
+  <section id="view-week" class="wrap" hidden>
+    <div class="card">
+      <b>Plan several weekdays at once</b>
+      <p class="meta">One block per day, separated by a line with <code>---</code>. <code>Theme:</code> and <code>Title:</code> lines are optional;
+        every other line is one shot. Days are scheduled for the next free weekdays and run at 03:30 IST.</p>
+      <textarea id="bulk" placeholder="Theme: AI&#10;Title: Agents that book your travel&#10;A robot hand stamping a passport in neon light&#10;---&#10;Theme: Astrology&#10;Title: Saturn return explained&#10;Saturn's rings glowing over a night desert"></textarea>
+      <p><button class="btn" id="weeksend">Add to the queue on GitHub</button> <span class="meta" id="weekmsg"></span></p>
+    </div>
+    <div class="card"><b>Queue</b><div id="queue" class="meta">Loading…</div></div>
   </section>
 </main>
 
+<footer id="composer-wrap">
+  <div class="composer">
+    <textarea id="prompt" rows="2" placeholder="Describe your reel… e.g. Krishna's chariot on the misty field of Kurukshetra at dawn"></textarea>
+    <div class="refline" id="refline">
+      <video class="refprev" id="refprev" muted playsinline></video>
+      <div><div id="refname"></div>
+        <label><input type="checkbox" id="refaudio"> Use its music in my reel (only if you have the rights)</label>
+        <div><a href="#" id="refclear">Remove</a></div></div>
+    </div>
+    <div class="bar">
+      <select id="theme" title="Theme"><option>AI</option><option>Astrology</option><option>Bhagavad Gita</option></select>
+      <input type="text" id="title" placeholder="On-screen title (optional)">
+      <label class="attach" title="Optional reference video"><input type="file" id="ref" accept="video/mp4,video/*">📎 Reference MP4</label>
+      <button class="send" id="send" title="Make my reel" disabled>↑</button>
+    </div>
+  </div>
+  <div class="fine">Free: Kaggle GPU + GitHub. Reels are AI-generated — turn on Instagram's AI label when you post.</div>
+</footer>
+
 <script>
-const REPO = (() => {               // works on <owner>.github.io/<repo>/ ; falls back to the default repo
+const REPO = (() => {
   const m = location.hostname.match(/^([^.]+)\.github\.io$/);
-  const repo = location.pathname.split('/').filter(Boolean)[0];
-  return m && repo ? `${m[1]}/${repo}` : 'Nandanm123/free-reel-maker';
+  const r = location.pathname.split('/').filter(Boolean)[0];
+  return m && r ? `${m[1]}/${r}` : 'Nandanm123/free-reel-maker';
 })();
-const THEMES = ['AI', 'Astrology', 'Bhagavad Gita'];
-const ROTATION = ['AI', 'Astrology', 'Bhagavad Gita', 'AI', 'Astrology'];   // build plan, section 6
-let queue = { items: [] };
+const SITE = location.origin + '/' + (location.pathname.split('/').filter(Boolean)[0] || '') + '/';
+const EXAMPLES = [
+  ['AI', 'AI agents now do the busywork', 'A glowing AI assistant sorting floating holographic tasks above a desk in a dark studio'],
+  ['Astrology', 'Saturn return, explained', "Saturn's rings glowing over a silent night desert, golden constellations forming above"],
+  ['Bhagavad Gita', 'Act without attachment', "Krishna's chariot on the misty field of Kurukshetra at dawn, Arjuna bowing in golden light"],
+];
+const $ = (id) => document.getElementById(id);
+const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+                set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+let chats = store.get('frm-chats', []);   // [{req, prompt, theme, title, hasRef, refName, created, state, item}]
+let refFile = null;
 
 function el(tag, attrs = {}, kids = []) {
   const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) k === 'text' ? e.textContent = v : e.setAttribute(k, v);
-  for (const k of [].concat(kids)) e.append(k);
+  for (const [k, v] of Object.entries(attrs)) k === 'text' ? (e.textContent = v) : k === 'html' ? (e.innerHTML = v) : e.setAttribute(k, v);
+  for (const c of [].concat(kids)) if (c) e.append(c);
   return e;
 }
-function nextTheme() {
-  const all = [...queue.items.filter(i => i.status === 'queued'), ...readDays()];
-  if (!all.length) return ROTATION[0];
-  const last = all[all.length - 1].theme;
-  return THEMES[(THEMES.indexOf(last) + 1) % THEMES.length] || ROTATION[0];
+// ---------- views ----------
+document.querySelectorAll('header nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('header nav button').forEach(x => x.classList.toggle('on', x === b));
+  for (const v of ['chat', 'gallery', 'week']) $('view-' + v).hidden = v !== b.dataset.view;
+  $('composer-wrap').hidden = b.dataset.view !== 'chat';
+  if (b.dataset.view === 'gallery') loadGallery();
+  if (b.dataset.view === 'week') loadQueue();
+});
+// ---------- composer ----------
+for (const [theme, title, p] of EXAMPLES) {
+  const c = el('button', { class: 'chip', text: `${theme}: ${title}` });
+  c.onclick = () => { $('theme').value = theme; $('title').value = title; $('prompt').value = p; syncSend(); $('prompt').focus(); };
+  $('examples').append(c);
 }
-function addDay(d = {}) {
-  const theme = el('select', {}, THEMES.map(t => el('option', { value: t, text: t })));
-  theme.value = d.theme || nextTheme();
-  const title = el('input', { type: 'text', placeholder: 'Title (optional, used for the email and file name)' });
-  title.value = d.title || '';
-  const scenes = el('textarea', { placeholder: 'One scene per line, e.g.\nA glowing neural network floating above a city at dawn\nClose-up of circuits pulsing with light' });
-  scenes.value = (d.scenes || []).join('\n');
-  const rm = el('button', { class: 'link', text: 'Remove' });
-  const card = el('div', { class: 'day' }, [el('div', { class: 'row' }, [el('label', { text: 'Theme' }), theme, title, rm]), scenes]);
-  rm.onclick = () => card.remove();
-  document.getElementById('days').append(card);
+function syncSend() { $('send').disabled = !$('prompt').value.trim(); }
+$('prompt').addEventListener('input', () => { syncSend(); $('prompt').style.height = 'auto'; $('prompt').style.height = $('prompt').scrollHeight + 'px'; });
+$('prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('send').disabled) send(); });
+$('ref').onchange = () => {
+  refFile = $('ref').files[0] || null;
+  $('refline').classList.toggle('on', !!refFile);
+  if (refFile) { $('refprev').src = URL.createObjectURL(refFile); $('refname').textContent = `${refFile.name} · ${(refFile.size / 1048576).toFixed(1)} MB`
+      + (refFile.size > 10 * 1048576 ? ' — over 10 MB: GitHub may refuse it, trim it shorter first' : ''); }
+};
+$('refclear').onclick = (e) => { e.preventDefault(); refFile = null; $('ref').value = ''; $('refline').classList.remove('on'); };
+$('send').onclick = send;
+
+function send() {
+  const prompt = $('prompt').value.trim(); if (!prompt) return;
+  const req = 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const chat = { req, prompt, theme: $('theme').value, title: $('title').value.trim(), hasRef: !!refFile,
+                 refName: refFile ? refFile.name : '', useRefAudio: $('refaudio').checked, created: Date.now(), state: 'opened' };
+  const payload = { reel: { req, theme: chat.theme, title: chat.title, prompt, use_ref_audio: chat.useRefAudio } };
+  let body = 'Make this reel now.\n\n```json\n' + JSON.stringify(payload, null, 1) + '\n```\n';
+  if (chat.hasRef) body += `\n**Reference video:** drag \`${chat.refName}\` into this box (below this line), wait for it to upload, then click Create.\n\n`;
+  const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(`[reel] ${chat.title || prompt.slice(0, 40)} · ${req}`)}&body=${encodeURIComponent(body)}`;
+  chats.push(chat); store.set('frm-chats', chats);
+  renderChat(chat, true);
+  window.open(url, '_blank');
+  $('prompt').value = ''; $('title').value = ''; $('refclear').click(); syncSend();
+  poll();
 }
-function readDays() {
-  return [...document.querySelectorAll('#days .day')].map(c => ({
-    theme: c.querySelector('select').value,
-    title: c.querySelector('input').value.trim(),
-    scenes: c.querySelector('textarea').value.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 5),
-  })).filter(d => d.scenes.length);
+// ---------- thread ----------
+const STEPS = ['Request sent to GitHub', 'In the queue', 'Making it on Kaggle (stills → motion → sound → edit)', 'Publishing', 'Ready'];
+function stageOf(c) {
+  const st = c.item && c.item.status;
+  if (st === 'done' && c.videoReady) return 4;
+  if (st === 'done') return 3;
+  if (st === 'running') return 2;
+  if (st === 'queued') return 1;
+  return 0;
 }
-document.getElementById('add').onclick = () => addDay();
-document.getElementById('add5').onclick = () => { for (let i = 0; i < 5; i++) addDay(); };
-document.getElementById('parse').onclick = () => {
-  const text = document.getElementById('bulk').value;
-  for (const block of text.split(/^\s*---\s*$/m)) {
+function renderChat(c, scroll) {
+  $('welcome').hidden = true;
+  let you = document.querySelector(`[data-you="${c.req}"]`), bot = document.querySelector(`[data-bot="${c.req}"]`);
+  if (!you) {
+    you = el('div', { class: 'msg you', 'data-you': c.req, text: c.prompt });
+    you.append(el('div', { class: 'meta' }, [el('span', { class: 'tag', text: c.theme }), c.title ? el('span', { class: 'tag', text: c.title }) : null,
+      c.hasRef ? el('span', { class: 'tag', text: '📎 ' + c.refName }) : null]));
+    bot = el('div', { class: 'msg bot', 'data-bot': c.req }, [el('div', { class: 'logo', text: 'R' }), el('div', { class: 'body' })]);
+    $('thread').append(you, bot);
+  }
+  const b = bot.querySelector('.body'); b.replaceChildren();
+  const stage = stageOf(c);
+  if (c.item && c.item.status === 'failed') {
+    b.append(el('div', { text: 'Sorry — this reel could not be made. The run log is linked in the email; you can send the prompt again.' }));
+  } else if (stage === 4) {
+    const v = el('video', { class: 'reel', controls: '', playsinline: '', preload: 'metadata', src: `${SITE}reels/reel-${c.item.id}.mp4` });
+    b.append(el('div', { text: 'Your reel is ready. Approve it, then download and post.' }), v,
+      el('p', {}, [el('a', { class: 'btn', href: `${SITE}reels/reel-${c.item.id}.mp4`, download: `reel-${c.item.id}.mp4`, text: 'Download MP4' }), ' ',
+        c.item.reel_url ? el('a', { class: 'btn ghost', href: c.item.reel_url, target: '_blank', text: 'Release page' }) : null]));
+  } else {
+    if (stage === 0) b.append(el('div', { text: c.hasRef
+      ? `I opened GitHub in a new tab. Drag “${c.refName}” into the description box, wait for the upload, then click Create. I'll take it from there.`
+      : 'I opened GitHub in a new tab — click Create there and I start straight away.' }));
+    else b.append(el('div', { text: 'Working on it. You can close this page; the reel will be here (and in your email) when it’s done.' }));
+    const ul = el('ul', { class: 'steps' });
+    STEPS.forEach((s, i) => ul.append(el('li', { class: i < stage ? 'done' : i === stage ? 'now' : '', text: s })));
+    b.append(ul);
+    const mins = Math.round((Date.now() - c.created) / 60000);
+    b.append(el('div', { class: 'status' }, [el('span', { class: 'dot' }), `${mins} min so far · checks every minute`]));
+  }
+  if (scroll) $('main').scrollTop = $('main').scrollHeight;
+}
+// ---------- status ----------
+async function fetchQueue() {
+  const r = await fetch(`https://api.github.com/repos/${REPO}/contents/queue/prompts.json?ref=main`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+  return r.json();
+}
+async function fetchReelIndex() {
+  try { const r = await fetch(`${SITE}reels/index.json?t=${Date.now()}`, { cache: 'no-store' }); return r.ok ? r.json() : []; } catch { return []; }
+}
+let polling = null;
+async function poll() {
+  clearTimeout(polling);
+  const open = chats.filter(c => !(c.item && (c.item.status === 'failed' || (c.item.status === 'done' && c.videoReady))));
+  if (open.length) {
+    try {
+      const [q, idx] = await Promise.all([fetchQueue(), fetchReelIndex()]);
+      for (const c of open) {
+        c.item = q.items.find(i => i.req === c.req) || c.item;
+        c.videoReady = !!(c.item && idx.includes(c.item.id));
+      }
+      store.set('frm-chats', chats);
+    } catch (e) { console.log('status check failed', e); }
+  }
+  chats.forEach(c => renderChat(c));
+  if (open.length) polling = setTimeout(poll, 60000);
+}
+// ---------- gallery ----------
+async function loadGallery() {
+  const idx = (await fetchReelIndex()).slice().reverse();
+  $('grid').replaceChildren(...idx.map(id => el('div', {}, [el('video', { src: `${SITE}reels/reel-${id}.mp4`, controls: '', preload: 'metadata', playsinline: '' }),
+    el('div', { class: 'meta', text: id })])));
+  $('gridnote').textContent = idx.length ? 'The latest 12 reels. Older ones stay on the GitHub Releases page.' : 'No reels yet.';
+}
+// ---------- week planner ----------
+const THEMES = ['AI', 'Astrology', 'Bhagavad Gita'];
+$('weeksend').onclick = () => {
+  const days = [];
+  for (const block of $('bulk').value.split(/^\s*---\s*$/m)) {
     const d = { scenes: [] };
     for (const raw of block.split('\n')) {
       const line = raw.trim(); if (!line) continue;
       const m = line.match(/^(theme|title)\s*:\s*(.*)$/i);
       if (m && m[1].toLowerCase() === 'theme') d.theme = THEMES.find(t => t.toLowerCase().startsWith(m[2].toLowerCase().slice(0, 4))) || m[2];
-      else if (m) d.title = m[2];
-      else d.scenes.push(line);
+      else if (m) d.title = m[2]; else d.scenes.push(line);
     }
-    if (d.scenes.length) addDay(d);
+    if (d.scenes.length) days.push({ theme: d.theme || THEMES[days.length % 3], title: d.title || '', scenes: d.scenes.slice(0, 5) });
   }
-  document.getElementById('bulk').value = '';
-};
-document.getElementById('send').onclick = () => {
-  const days = readDays(), msg = document.getElementById('sendmsg');
-  if (!days.length) { msg.textContent = 'Add at least one day with a scene first.'; return; }
+  if (!days.length) { $('weekmsg').textContent = 'Write at least one day first.'; return; }
   const body = 'Add these days to the reel queue.\n\n```json\n' + JSON.stringify({ days }, null, 1) + '\n```\n';
   const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('[queue] ' + days.length + ' day(s)')}&body=${encodeURIComponent(body)}`;
-  if (url.length > 7500) { msg.textContent = 'Too long for one issue: send fewer days at a time.'; return; }
-  window.open(url, '_blank');
-  msg.textContent = 'Opened GitHub. Submit the issue there; the queue below updates within a minute or two.';
+  if (url.length > 7500) { $('weekmsg').textContent = 'Too long for one issue — send fewer days at a time.'; return; }
+  window.open(url, '_blank'); $('weekmsg').textContent = 'Opened GitHub — click Create there.';
 };
 async function loadQueue() {
-  const box = document.getElementById('queue');
   try {
-    const r = await fetch(`https://raw.githubusercontent.com/${REPO}/main/queue/prompts.json?t=${Date.now()}`);
-    queue = await r.json();
-  } catch (e) { box.textContent = 'Could not load the queue: ' + e.message; return; }
-  if (!queue.items.length) { box.textContent = 'The queue is empty.'; return; }
-  const rows = queue.items.slice().reverse().slice(0, 30).map(i => el('tr', {}, [
-    el('td', { text: i.date || '' }), el('td', { text: i.theme }),
-    el('td', {}, [el('div', { text: i.title || i.scenes[0] }), el('div', { class: 'hint', text: i.scenes.length + ' scene(s)' })]),
-    el('td', {}, [el('span', { class: 'pill ' + i.status, text: i.status })]),
-    el('td', {}, i.reel_url ? [el('a', { href: i.reel_url, text: 'reel' })] : []),
-  ]));
-  box.replaceChildren(el('table', {}, [el('tr', {}, ['Date', 'Theme', 'Prompt', 'Status', ''].map(h => el('th', { text: h }))), ...rows]));
+    const q = await fetchQueue();
+    const rows = q.items.slice().reverse().slice(0, 30).map(i => el('tr', {}, [el('td', { text: i.date }), el('td', { text: i.theme }),
+      el('td', { text: i.title || (i.scenes || [])[0] || '' }), el('td', { text: i.status })]));
+    $('queue').replaceChildren(rows.length ? el('table', {}, [el('tr', {}, ['Date', 'Theme', 'Prompt', 'Status'].map(h => el('th', { text: h }))), ...rows]) : 'The queue is empty.');
+  } catch (e) { $('queue').textContent = 'Could not load the queue: ' + e.message; }
 }
-loadQueue().then(() => addDay());
+// ---------- start ----------
+if (chats.length) { chats.forEach(c => renderChat(c)); poll(); }
 </script>
 </body>
 </html>
