@@ -29,6 +29,10 @@ def main():
         state = "queued"
     elif "RUNNING" in s:
         state = "running"
+    elif "COMPLETE" in s:
+        state = "running"  # finished on Kaggle; the workflow still downloads and publishes, then marks done
+    elif "ERROR" in s or "CANCEL" in s:
+        state = "failed"
     elif state.lower() in ("done", "failed", "queued", "running"):
         state = state.lower()
     else:
@@ -41,7 +45,8 @@ def main():
         live = {}
 
     cur = live.get(item_id, {})
-    found = re.findall(r"REEL_PROGRESS (\{.*?\})", log.replace('\\"', '"'))
+    # only a running notebook's log is current; a queued version's log is the previous run's
+    found = re.findall(r"REEL_PROGRESS (\{.*?\})", log.replace('\\"', '"')) if state == "running" else []
     if found:
         try:
             cur.update(json.loads(found[-1]))
@@ -51,12 +56,12 @@ def main():
     if state == "running" and not found and (not cur.get("msg") or cur["msg"].startswith("Waiting")):
         cur.update(pct=4, step="setup", msg="Kaggle GPU started, installing the engine")
     if state == "queued":
-        cur.setdefault("msg", "Waiting for a free Kaggle GPU")
-        cur.setdefault("pct", 2)
+        cur.update(pct=2, step="queued", msg="Waiting for a free Kaggle GPU")
     if state == "done":
         cur.update(pct=100, msg="Reel ready")
     if state == "failed":
-        cur["msg"] = "Stopped: " + cur.get("msg", "")
+        if not cur.get("msg", "").startswith("Stopped"):
+            cur["msg"] = "Stopped: " + cur.get("msg", "")
     cur["updated"] = dt.datetime.now(IST).isoformat(timespec="seconds")
     cur.setdefault("started", cur["updated"])
     live[item_id] = cur
