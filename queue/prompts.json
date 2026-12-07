@@ -13,6 +13,22 @@
       ],
       "status": "queued",
       "added": "2026-12-07T15:22+05:30"
+    },
+    {
+      "id": "2026-12-07-2",
+      "date": "2026-12-07",
+      "run": "now",
+      "theme": "AI",
+      "title": "AI agents now do the busywork",
+      "prompt": "A glowing AI assistant sorting floating holographic tasks above a desk in a dark studio",
+      "scenes": [
+        "A glowing AI assistant sorting floating holographic tasks above a desk in a dark studio"
+      ],
+      "ref_video": "",
+      "use_ref_audio": false,
+      "req": "rmxd3wtr0xvs7",
+      "status": "queued",
+      "added": "2026-12-07T15:38+05:30"
     }
   ]
 }
