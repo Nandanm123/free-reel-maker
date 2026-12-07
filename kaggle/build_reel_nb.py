@@ -99,21 +99,10 @@ def q(s):  # shell-quote a --set value
 REPORT['steps']['setup_seconds'] = round(time.time() - t); save_report()
 ''')
 
-md("## 2. Shot list")
-code(r'''
-STYLE = {
-    'AI': 'futuristic, sleek technology, neon cyan and violet light, high contrast',
-    'Astrology': 'cosmic and mystical, deep indigo night sky, glowing golden constellations, nebula light',
-    'Bhagavad Gita': 'ancient India, sacred and serene, warm golden sunrise light, painterly epic atmosphere',
-}.get(JOB['theme'], 'cinematic, dramatic light')
-EXPAND = ['wide establishing shot of {p}', 'close-up detail of {p}', 'dramatic low-angle shot of {p}', 'cinematic hero shot of {p}, epic finale']
-scenes = JOB['scenes'][:5]
-if len(scenes) == 1:
-    scenes = [e.format(p=scenes[0]) for e in EXPAND]
-MOVES = ['Zoom In', 'Pan Left', 'Zoom Out', 'Pan Right', 'Pan Up']
-SHOTS = [{'n': i + 1, 'prompt': f'{s}. {STYLE}', 'move': MOVES[i % len(MOVES)]} for i, s in enumerate(scenes)]
-for s in SHOTS: log(s)
-''')
+md("## 2. Understand the prompt (and the optional reference video)\n"
+   "Qwen2.5-VL-7B-Instruct (Apache-2.0, 4-bit) on the second T4 reads the reference frames for style, camera and pacing "
+   "and writes the shot list; ffmpeg scene detection gives the cut timing. Any failure falls back to the template shot list.")
+code("ANALYZE = " + repr((Path(__file__).with_name("analyze.py")).read_text()) + "\n" + (Path(__file__).with_name("cell_understand.py")).read_text())
 
 md("## 3. Keyframes – cinema-studio (FLUX 3 Klein), 9:16")
 code(r'''
@@ -154,13 +143,13 @@ for s in SHOTS:
     clip = None
     if use_camera and time.time() - T0 < SETTINGS['total_budget_seconds']:
         saved, secs = app('camera-moves', f'--file "image={s["key"]}" --set prompt={q(s["prompt"])} --set "camera={s["move"]}" '
-                          f'--set width=480 --set height=832 --set frames={SETTINGS["clip_frames"]} --preset fast', ART / f'clip{s["n"]}')
+                          f'--set width=480 --set height=832 --set frames={81 if s["seconds"] >= 4 else 49} --preset fast', ART / f'clip{s["n"]}')
         clip = next((x for x in (saved or []) if x.lower().endswith(('.mp4', '.webm', '.mov', '.gif'))), None)
         s['motion'], s['motion_seconds'] = ('camera-moves', secs) if clip else ('camera-moves failed', secs)
         if not clip or secs > SETTINGS['max_motion_seconds']:
             log('switching later shots to kenburns'); use_camera = False
     if not clip:
-        clip = kenburns(s['key'], ART / f'kb{s["n"]}.mp4', s['move']); s['motion'] = s.get('motion', '') + ' kenburns'
+        clip = kenburns(s['key'], ART / f'kb{s["n"]}.mp4', s['move'], seconds=s['seconds'] + 0.4); s['motion'] = s.get('motion', '') + ' kenburns'
     s['clip'] = clip; log('clip', s['n'], s['motion'], clip)
 stop_serve()
 REPORT['steps']['motion_seconds'] = round(time.time() - t); REPORT['shots'] = SHOTS; save_report()
@@ -172,11 +161,14 @@ t = time.time(); AUDIO = None
 SOUND = {'AI': 'cinematic electronic ambience, deep synth pulse, soft digital whooshes',
          'Astrology': 'ethereal cosmic ambience, shimmering bells, slow deep drone',
          'Bhagavad Gita': 'calm Indian temple ambience, tanpura drone, soft bells, gentle wind'}.get(JOB['theme'], 'cinematic ambience')
-if SETTINGS['sound']:
+if REF.get('audio'):
+    AUDIO = REF['audio']; REPORT['steps']['sound'] = {'ok': True, 'source': 'reference video'}
+elif SETTINGS['sound']:
+    SOUND = SOUND_FROM_PLAN or SOUND
     try:
         sh(f'{sys.executable} tools/local_backend.py download {COMFY} audio', cwd=FF)
         start_serve()
-        seconds = max(8, min(30, int(3.2 * len(SHOTS)) + 2))
+        seconds = max(8, min(30, int(sum(x['seconds'] for x in SHOTS)) + 2))
         saved, secs = app('sfx', f'--set description={q(SOUND)} --set category=SFX --set seconds={seconds} --set reprompt=false', ART / 'sfx')
         AUDIO = next((x for x in (saved or []) if x.lower().endswith(('.wav', '.flac', '.mp3', '.ogg', '.m4a'))), None)
         REPORT['steps']['sound'] = {'ok': bool(AUDIO), 'seconds': secs}
@@ -193,7 +185,7 @@ FONT = sh('fc-match -f "%{file}" "DejaVu Sans:bold"', check=False).stdout.strip(
 norm = []
 for s in SHOTS:  # every clip to the same size, rate and length
     o = ART / f'n{s["n"]}.mp4'
-    sh(f'ffmpeg -y -loglevel error -i "{s["clip"]}" -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p" '
+    sh(f'ffmpeg -y -loglevel error -i "{s["clip"]}" -t {s["seconds"] + 0.4:.2f} -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p" '
        f'-an -c:v libx264 -preset veryfast -crf 18 "{o}"')
     d = float(sh(f'ffprobe -v error -show_entries format=duration -of csv=p=0 "{o}"').stdout.strip().splitlines()[-1])
     norm.append((o, d))
