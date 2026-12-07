@@ -27,8 +27,9 @@
       "ref_video": "",
       "use_ref_audio": false,
       "req": "rmxd3wtr0xvs7",
-      "status": "queued",
-      "added": "2026-12-07T15:38+05:30"
+      "status": "running",
+      "added": "2026-12-07T15:38+05:30",
+      "updated": "2026-12-07T15:38+05:30"
     }
   ]
 }
