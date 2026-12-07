@@ -1,0 +1,108 @@
+name: Daily reel
+# Weekdays, early morning IST: take today's prompt from queue/prompts.json, run the engine notebook on Kaggle's
+# free GPU, wait, download the reel, attach it to a GitHub release and email the link.
+# 22:00 UTC Sun–Thu = 03:30 IST Mon–Fri (GitHub may start scheduled runs some minutes late).
+on:
+  schedule:
+    - cron: "0 22 * * 0-4"
+  workflow_dispatch:
+    inputs:
+      item_id:
+        description: "Queue item id to run now (empty = today's item)"
+        required: false
+permissions:
+  contents: write
+concurrency: { group: daily-reel, cancel-in-progress: false }
+env:
+  KERNEL_SLUG: free-reel-maker-engine
+jobs:
+  reel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q "kaggle>=2.2"
+
+      - name: Pick today's prompt
+        id: pick
+        run: |
+          JOB=$(python3 scripts/queue_tool.py pick ${{ inputs.item_id && format('--id {0}', inputs.item_id) || '' }})
+          if [ -z "$JOB" ]; then echo "nothing due today"; echo "none=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          printf '%s' "$JOB" > job.json
+          echo "id=$(python3 -c 'import json;print(json.load(open("job.json"))["id"])')" >> "$GITHUB_OUTPUT"
+          cat job.json
+
+      - name: Mark running
+        if: steps.pick.outputs.none != '1'
+        run: |
+          python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" running
+          git config user.name "reel-bot"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "queue: ${{ steps.pick.outputs.id }} running" && git push || true
+
+      - name: Push the engine notebook to Kaggle
+        if: steps.pick.outputs.none != '1'
+        run: |
+          python3 scripts/make_kernel.py job.json build/kernel "$KAGGLE_USERNAME/$KERNEL_SLUG"
+          kaggle kernels push -p build/kernel --accelerator NvidiaTeslaT4
+
+      - name: Wait for Kaggle (poll every 2 min, up to 5 h)
+        if: steps.pick.outputs.none != '1'
+        run: |
+          for i in $(seq 1 150); do
+            sleep 120
+            S=$(kaggle kernels status "$KAGGLE_USERNAME/$KERNEL_SLUG" 2>&1 | tail -1)
+            echo "$(date -u +%H:%M) $S"
+            case "$S" in
+              *COMPLETE*) exit 0 ;;
+              *ERROR*|*CANCEL*) echo "Kaggle run failed: $S"; exit 1 ;;
+            esac
+          done
+          echo "timed out waiting for Kaggle"; exit 1
+
+      - name: Download the reel
+        if: always() && steps.pick.outputs.none != '1'
+        run: |
+          mkdir -p out
+          kaggle kernels output "$KAGGLE_USERNAME/$KERNEL_SLUG" -p out --file-pattern '(reel\.mp4|report\.json|run\.log)$' || true
+          ls -la out
+          test -s out/reel.mp4
+
+      - name: Publish as a release
+        id: rel
+        if: success() && steps.pick.outputs.none != '1'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          ID="${{ steps.pick.outputs.id }}"
+          TAG="reel-$ID"
+          python3 scripts/release_notes.py job.json out/report.json > notes.md
+          cp out/reel.mp4 "out/reel-$ID.mp4"
+          gh release create "$TAG" "out/reel-$ID.mp4" out/report.json --title "Reel $ID" --notes-file notes.md
+          echo "page=https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_OUTPUT"
+          echo "file=https://github.com/${{ github.repository }}/releases/download/$TAG/reel-$ID.mp4" >> "$GITHUB_OUTPUT"
+
+      - name: Update queue
+        if: always() && steps.pick.outputs.none != '1'
+        run: |
+          git pull -q --rebase || true
+          if [ -n "${{ steps.rel.outputs.page }}" ]; then
+            python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" done "${{ steps.rel.outputs.page }}"
+          else
+            python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" failed
+          fi
+          git commit -qam "queue: ${{ steps.pick.outputs.id }} finished" && git push || true
+
+      - name: Email
+        if: always() && steps.pick.outputs.none != '1'
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          REEL_PAGE: ${{ steps.rel.outputs.page }}
+          REEL_FILE: ${{ steps.rel.outputs.file }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/send_mail.py job.json

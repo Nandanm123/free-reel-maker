@@ -1,0 +1,35 @@
+name: Vendor upstream code
+# Copies Freefield and Open Generative AI into freefield/ and oga-ui/ at the pinned commits listed in
+# LICENSES/CREDITS.md (both MIT). Run by hand from the Actions tab; nothing else changes.
+on:
+  workflow_dispatch:
+    inputs:
+      freefield_sha: { description: "neuregex/freefield commit", default: "b9540bc7e65c17efa1d3a0a68fc931fd544e5ccb" }
+      oga_sha: { description: "Anil-matcha/Open-Generative-AI commit", default: "47aa47e204e572408962325c1254bdb875b4122b" }
+permissions:
+  contents: write
+jobs:
+  vendor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and copy
+        run: |
+          set -e
+          fetch() { git init -q "$1" && git -C "$1" fetch -q --depth 1 "$2" "$3" && git -C "$1" checkout -q FETCH_HEAD; }
+          fetch /tmp/ff https://github.com/neuregex/freefield.git "${{ inputs.freefield_sha }}"
+          fetch /tmp/oga https://github.com/Anil-matcha/Open-Generative-AI.git "${{ inputs.oga_sha }}"
+          rm -rf freefield oga-ui && mkdir -p freefield oga-ui
+          tar -C /tmp/ff --exclude=.git --exclude=web --exclude=docs/media -cf - . | tar -xf - -C freefield
+          tar -C /tmp/oga --exclude=.git --exclude=.gitmodules --exclude=docs --exclude='./*.png' \
+              --exclude=packages/Vibe-Workflow --exclude=packages/Open-Poe-AI --exclude=packages/Open-AI-Design-Agent -cf - . | tar -xf - -C oga-ui
+          cp /tmp/ff/LICENSE LICENSES/Freefield-MIT.txt
+          cp /tmp/oga/LICENSE LICENSES/Open-Generative-AI-MIT.txt
+          du -sh freefield oga-ui
+      - name: Commit
+        run: |
+          git config user.name "vendor-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A freefield oga-ui LICENSES
+          git diff --cached --quiet || git commit -m "vendor: freefield ${{ inputs.freefield_sha }}, open-generative-ai ${{ inputs.oga_sha }}"
+          git push

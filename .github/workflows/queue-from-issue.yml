@@ -1,0 +1,36 @@
+name: Add prompts to queue
+# The front end (web/) opens a pre-filled issue titled "[queue] ...". Only issues opened by the repo owner are read.
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: write
+  issues: write
+concurrency: { group: queue-write, cancel-in-progress: false }
+jobs:
+  add:
+    if: startsWith(github.event.issue.title, '[queue]') && github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Append days to queue/prompts.json
+        id: add
+        env:
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          printf '%s' "$BODY" > /tmp/issue.md
+          python3 scripts/queue_tool.py add-from-issue /tmp/issue.md | tee /tmp/added.txt
+      - name: Commit
+        run: |
+          git config user.name "reel-queue-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add queue/prompts.json
+          git diff --cached --quiet || git commit -m "queue: add prompts from #${{ github.event.issue.number }}"
+          git push
+      - name: Reply and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo "Added to the queue:"; echo; cat /tmp/added.txt; } > /tmp/reply.md
+          gh issue comment ${{ github.event.issue.number }} --body-file /tmp/reply.md
+          gh issue close ${{ github.event.issue.number }}
