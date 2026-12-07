@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 concurrency: { group: pages, cancel-in-progress: true }
@@ -15,6 +16,15 @@ jobs:
     environment: { name: github-pages, url: "${{ steps.d.outputs.page_url }}" }
     steps:
       - uses: actions/checkout@v7
+      - name: Copy the latest reels into the site (served as video/mp4 by Pages)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p web/reels
+          for TAG in $(gh release list --limit 12 --json tagName --jq '.[].tagName' | grep '^reel-' || true); do
+            gh release download "$TAG" --pattern 'reel-*.mp4' --dir web/reels --clobber || true
+          done
+          ls web/reels | sed -n 's/^reel-\(.*\)\.mp4$/\1/p' | python3 -c "import sys,json;print(json.dumps(sorted(l.strip() for l in sys.stdin if l.strip())))" > web/reels/index.json
+          cat web/reels/index.json
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with: { path: web }

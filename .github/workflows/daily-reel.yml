@@ -12,6 +12,7 @@ on:
         required: false
 permissions:
   contents: write
+  actions: write
 concurrency: { group: daily-reel, cancel-in-progress: false }
 env:
   KERNEL_SLUG: free-reel-maker-engine
@@ -97,6 +98,11 @@ jobs:
             python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" failed
           fi
           git commit -qam "queue: ${{ steps.pick.outputs.id }} finished" && git push || true
+
+      - name: Refresh the website so the new reel plays there
+        if: success() && steps.pick.outputs.none != '1'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh workflow run pages.yml --ref main
 
       - name: Email
         if: always() && steps.pick.outputs.none != '1'

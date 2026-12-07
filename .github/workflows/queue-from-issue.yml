@@ -6,10 +6,11 @@ on:
 permissions:
   contents: write
   issues: write
+  actions: write
 concurrency: { group: queue-write, cancel-in-progress: false }
 jobs:
   add:
-    if: startsWith(github.event.issue.title, '[queue]') && github.event.issue.user.login == github.repository_owner
+    if: (startsWith(github.event.issue.title, '[queue]') || startsWith(github.event.issue.title, '[reel]')) && github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -34,3 +35,11 @@ jobs:
           { echo "Added to the queue:"; echo; cat /tmp/added.txt; } > /tmp/reply.md
           gh issue comment ${{ github.event.issue.number }} --body-file /tmp/reply.md
           gh issue close ${{ github.event.issue.number }}
+      - name: Start the reel now (chat page requests)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -s /tmp/now_id ]; then
+            gh workflow run daily-reel.yml --ref main -f item_id="$(cat /tmp/now_id)"
+            echo "started $(cat /tmp/now_id)"
+          fi
