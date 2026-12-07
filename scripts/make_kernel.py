@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Build the folder that `kaggle kernels push` uploads: the engine notebook with today's job written into it,
+plus kernel-metadata.json (fields as in the Kaggle CLI's kernels_metadata.md). No secrets go in here:
+the notebook reads HF_TOKEN from Kaggle Secrets.
+
+    make_kernel.py job.json build/kernel <owner>/<slug>
+"""
+import json, sys
+from pathlib import Path
+
+job_file, out_dir, kernel_id = sys.argv[1:4]
+root = Path(__file__).resolve().parent.parent
+job = json.loads(Path(job_file).read_text())
+nb = json.loads((root / "kaggle" / "reel_maker.ipynb").read_text())
+marker = "JOB = {}  # filled in by scripts/make_kernel.py"
+for c in nb["cells"]:
+    src = "".join(c["source"]) if isinstance(c["source"], list) else c["source"]
+    if marker in src:
+        c["source"] = src.replace(marker, "JOB = " + json.dumps(job, ensure_ascii=False))
+        break
+else:
+    sys.exit("marker not found in kaggle/reel_maker.ipynb")
+out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
+(out / "reel_maker.ipynb").write_text(json.dumps(nb, ensure_ascii=False))
+slug = kernel_id.split("/")[1]
+(out / "kernel-metadata.json").write_text(json.dumps({
+    "id": kernel_id, "title": slug, "code_file": "reel_maker.ipynb", "language": "python",
+    "kernel_type": "notebook", "is_private": True, "enable_gpu": True, "enable_tpu": False,
+    "enable_internet": True, "dataset_sources": [], "competition_sources": [], "kernel_sources": [], "model_sources": [],
+}, indent=1))
+print("kernel folder ready:", out, kernel_id)
