@@ -12,7 +12,7 @@ jobs:
     if: startsWith(github.event.issue.title, '[queue]') && github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Append days to queue/prompts.json
         id: add
         env:
