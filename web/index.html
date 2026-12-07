@@ -47,6 +47,11 @@
   .steps li::before { content:""; position:absolute; left:4px; top:10px; width:9px; height:9px; border-radius:50%; border:2px solid var(--line); }
   .steps li.done { color:var(--ink); } .steps li.done::before { background:var(--ok); border-color:var(--ok); }
   .steps li.now { color:var(--ink); } .steps li.now::before { border-color:var(--accent); animation:pulse 1.4s infinite; }
+  .bar-wrap { height:10px; background:var(--chip); border:1px solid var(--line); border-radius:999px; overflow:hidden; margin-top:10px; width:min(420px, 70vw); }
+  .bar-fill { height:100%; background:linear-gradient(90deg, var(--accent), #e0a458); border-radius:999px; transition:width .8s ease; }
+  .bar-wrap.mini { width:120px; height:7px; margin:0; display:inline-block; vertical-align:middle; }
+  .now-msg { font-size:14px; margin-top:6px; }
+  .now-msg b { color:var(--accent); }
   video.reel { width:min(320px, 80vw); aspect-ratio:9/16; border-radius:16px; background:#000; display:block; margin-top:10px; box-shadow:0 10px 30px rgba(0,0,0,.18); }
   .refprev { width:120px; aspect-ratio:9/16; object-fit:cover; border-radius:10px; display:block; margin-top:8px; background:#000; }
   a { color:var(--accent); }
@@ -197,14 +202,24 @@ function send() {
   poll();
 }
 // ---------- thread ----------
-const STEPS = ['Request sent to GitHub', 'In the queue', 'Making it on Kaggle (stills → motion → sound → edit)', 'Publishing', 'Ready'];
+const STEPS = ['Request sent to GitHub', 'Waiting for a free GPU', 'Planning shots', 'Painting stills', 'Animating', 'Sound', 'Editing', 'Publishing', 'Ready'];
+const STEP_IDX = { setup: 2, plan: 2, stills: 3, motion: 4, sound: 5, edit: 6 };
+let LIVE = {};
 function stageOf(c) {
-  const st = c.item && c.item.status;
-  if (st === 'done' && c.videoReady) return 4;
-  if (st === 'done') return 3;
-  if (st === 'running') return 2;
-  if (st === 'queued') return 1;
+  const st = c.item && c.item.status, lv = c.item && LIVE[c.item.id];
+  if (st === 'done' && c.videoReady) return 8;
+  if (st === 'done' || (lv && lv.state === 'done')) return 7;
+  if (lv && lv.state === 'running') return STEP_IDX[lv.step] || 2;
+  if (st === 'queued' || st === 'running') return 1;
   return 0;
+}
+function pctOf(c) {
+  const lv = c.item && LIVE[c.item.id];
+  if (c.item && c.item.status === 'done') return c.videoReady ? 100 : 98;
+  return lv ? Math.max(1, Math.min(99, lv.pct || 1)) : (c.item ? 1 : 0);
+}
+function progressBar(pct, mini) {
+  return el('div', { class: 'bar-wrap' + (mini ? ' mini' : '') }, [el('div', { class: 'bar-fill', style: `width:${pct}%` })]);
 }
 function renderChat(c, scroll) {
   $('welcome').hidden = true;
@@ -220,7 +235,7 @@ function renderChat(c, scroll) {
   const stage = stageOf(c);
   if (c.item && c.item.status === 'failed') {
     b.append(el('div', { text: 'Sorry — this reel could not be made. The run log is linked in the email; you can send the prompt again.' }));
-  } else if (stage === 4) {
+  } else if (stage === 8) {
     const v = el('video', { class: 'reel', controls: '', playsinline: '', preload: 'metadata', src: `${SITE}reels/reel-${c.item.id}.mp4` });
     b.append(el('div', { text: 'Your reel is ready. Approve it, then download and post.' }), v,
       el('p', {}, [el('a', { class: 'btn', href: `${SITE}reels/reel-${c.item.id}.mp4`, download: `reel-${c.item.id}.mp4`, text: 'Download MP4' }), ' ',
@@ -230,11 +245,17 @@ function renderChat(c, scroll) {
       ? `I opened GitHub in a new tab. Drag “${c.refName}” into the description box, wait for the upload, then click Create. I'll take it from there.`
       : 'I opened GitHub in a new tab — click Create there and I start straight away.' }));
     else b.append(el('div', { text: 'Working on it. You can close this page; the reel will be here (and in your email) when it’s done.' }));
+    const lv = (c.item && LIVE[c.item.id]) || {};
+    const pct = pctOf(c);
+    if (stage >= 1) {
+      b.append(progressBar(pct));
+      b.append(el('div', { class: 'now-msg', html: `<b>${pct}%</b> · ${(lv.msg || (stage === 1 ? 'Waiting for a free Kaggle GPU' : STEPS[stage])).replace(/[<>&]/g, '')}` }));
+    }
     const ul = el('ul', { class: 'steps' });
     STEPS.forEach((s, i) => ul.append(el('li', { class: i < stage ? 'done' : i === stage ? 'now' : '', text: s })));
     b.append(ul);
     const mins = Math.round((Date.now() - c.created) / 60000);
-    b.append(el('div', { class: 'status' }, [el('span', { class: 'dot' }), `${mins} min so far · checks every minute`]));
+    b.append(el('div', { class: 'status' }, [el('span', { class: 'dot' }), `${mins} min so far · updates about every 2 minutes`]));
   }
   if (scroll) $('main').scrollTop = $('main').scrollHeight;
 }
@@ -244,16 +265,26 @@ async function fetchQueue() {
   if (!r.ok) throw new Error('GitHub ' + r.status);
   return r.json();
 }
+async function fetchLive() {
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/contents/live.json?ref=status`, { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+    return r.ok ? r.json() : {};
+  } catch { return {}; }
+}
 async function fetchReelIndex() {
   try { const r = await fetch(`${SITE}reels/index.json?t=${Date.now()}`, { cache: 'no-store' }); return r.ok ? r.json() : []; } catch { return []; }
 }
-let polling = null;
+let polling = null, lastQueue = { items: [] }, lastQueueAt = 0;
 async function poll() {
   clearTimeout(polling);
   const open = chats.filter(c => !(c.item && (c.item.status === 'failed' || (c.item.status === 'done' && c.videoReady))));
   if (open.length) {
     try {
-      const [q, idx] = await Promise.all([fetchQueue(), fetchReelIndex()]);
+      const needQueue = !lastQueueAt || Date.now() - lastQueueAt > 5 * 60000 || open.some(c => !c.item);
+      const [q, idx, live] = await Promise.all([needQueue ? fetchQueue() : Promise.resolve(lastQueue), fetchReelIndex(), fetchLive()]);
+      if (needQueue) { lastQueue = q; lastQueueAt = Date.now(); }
+      LIVE = live || {};
+      for (const c of open) if (c.item && LIVE[c.item.id] && LIVE[c.item.id].state === 'done' && c.item.status !== 'done') lastQueueAt = 0;
       for (const c of open) {
         c.item = q.items.find(i => i.req === c.req) || c.item;
         c.videoReady = !!(c.item && idx.includes(c.item.id));
@@ -262,7 +293,7 @@ async function poll() {
     } catch (e) { console.log('status check failed', e); }
   }
   chats.forEach(c => renderChat(c));
-  if (open.length) polling = setTimeout(poll, 60000);
+  if (open.length) polling = setTimeout(poll, 75000);
 }
 // ---------- gallery ----------
 async function loadGallery() {
@@ -293,12 +324,18 @@ $('weeksend').onclick = () => {
 };
 async function loadQueue() {
   try {
-    const q = await fetchQueue();
-    const rows = q.items.slice().reverse().slice(0, 30).map(i => el('tr', {}, [el('td', { text: i.date }), el('td', { text: i.theme }),
-      el('td', { text: i.title || (i.scenes || [])[0] || '' }), el('td', { text: i.status })]));
-    $('queue').replaceChildren(rows.length ? el('table', {}, [el('tr', {}, ['Date', 'Theme', 'Prompt', 'Status'].map(h => el('th', { text: h }))), ...rows]) : 'The queue is empty.');
+    const [q, live] = await Promise.all([fetchQueue(), fetchLive()]);
+    const rows = q.items.slice().reverse().slice(0, 30).map(i => {
+      const lv = live[i.id];
+      const pct = i.status === 'done' ? 100 : lv ? (lv.pct || 1) : 0;
+      const cell = el('td', {}, [el('div', { text: i.status === 'done' ? 'done' : lv ? lv.msg || lv.state : i.status })]);
+      if (pct && i.status !== 'done') cell.append(progressBar(pct, true), ` ${pct}%`);
+      return el('tr', {}, [el('td', { text: i.date }), el('td', { text: i.theme }), el('td', { text: i.title || (i.scenes || [])[0] || '' }), cell]);
+    });
+    $('queue').replaceChildren(rows.length ? el('table', {}, [el('tr', {}, ['Date', 'Theme', 'Prompt', 'Progress'].map(h => el('th', { text: h }))), ...rows]) : 'The queue is empty.');
   } catch (e) { $('queue').textContent = 'Could not load the queue: ' + e.message; }
 }
+setInterval(() => { if (!$('view-week').hidden) loadQueue(); }, 120000);
 // ---------- start ----------
 if (chats.length) { chats.forEach(c => renderChat(c)); poll(); }
 </script>
