@@ -52,6 +52,7 @@ jobs:
         run: |
           python3 scripts/make_kernel.py job.json build/kernel "$KAGGLE_USERNAME/$KERNEL_SLUG"
           kaggle kernels push -p build/kernel --accelerator NvidiaTeslaT4
+          python3 scripts/progress.py "${{ steps.pick.outputs.id }}" queued || true
 
       - name: Wait for Kaggle (poll every 2 min, up to 5 h)
         if: steps.pick.outputs.none != '1'
@@ -60,6 +61,8 @@ jobs:
             sleep 120
             S=$(kaggle kernels status "$KAGGLE_USERNAME/$KERNEL_SLUG" 2>&1 | tail -1)
             echo "$(date -u +%H:%M) $S"
+            kaggle kernels logs "$KAGGLE_USERNAME/$KERNEL_SLUG" > /tmp/kaggle.log 2>/dev/null || true
+            python3 scripts/progress.py "${{ steps.pick.outputs.id }}" "$S" /tmp/kaggle.log || true
             case "$S" in
               *COMPLETE*) exit 0 ;;
               *ERROR*|*CANCEL*) echo "Kaggle run failed: $S"; exit 1 ;;
@@ -94,8 +97,10 @@ jobs:
           git pull -q --rebase || true
           if [ -n "${{ steps.rel.outputs.page }}" ]; then
             python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" done "${{ steps.rel.outputs.page }}"
+            python3 scripts/progress.py "${{ steps.pick.outputs.id }}" done || true
           else
             python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" failed
+            python3 scripts/progress.py "${{ steps.pick.outputs.id }}" failed || true
           fi
           git commit -qam "queue: ${{ steps.pick.outputs.id }} finished" && git push || true
 
