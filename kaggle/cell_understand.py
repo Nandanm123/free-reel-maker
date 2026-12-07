@@ -5,6 +5,7 @@ STYLE = {
 }.get(JOB['theme'], 'cinematic, dramatic light')
 MOVES = ['Zoom In', 'Pan Left', 'Zoom Out', 'Pan Right', 'Pan Up', 'Pan Down', 'Static']
 t = time.time(); REF = {}
+progress(10, 'plan', 'Studying your reference video' if JOB.get('ref_video') else 'Reading your prompt and planning shots')
 
 def probe_dur(f):
     return float(sh(f'ffprobe -v error -show_entries format=duration -of csv=p=0 "{f}"').stdout.strip().splitlines()[-1])
@@ -62,3 +63,4 @@ REPORT['analysis'] = {'used_llm': bool(shots), 'style_notes': PLAN.get('style_no
                       'reference': {k: v for k, v in REF.items() if k != 'frames'}, 'seconds': round(time.time() - t)}
 for s in SHOTS: log(s)
 save_report()
+progress(14, 'plan', f'Shot list ready: {len(SHOTS)} shots')

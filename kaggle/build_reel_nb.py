@@ -37,6 +37,9 @@ LOG = open(OUT / 'run.log', 'a')
 REPORT = {'job': JOB, 'settings': SETTINGS, 'steps': {}, 'shots': []}
 def log(*a):
     s = ' '.join(str(x) for x in a); print(s, flush=True); LOG.write(s + '\n'); LOG.flush()
+def progress(pct, step, msg):
+    """Read by the GitHub workflow from the live Kaggle log and shown on the web page."""
+    print('REEL_PROGRESS ' + json.dumps({'pct': int(pct), 'step': step, 'msg': msg}), flush=True)
 def save_report():
     REPORT['total_seconds'] = round(time.time() - T0); (OUT / 'report.json').write_text(json.dumps(REPORT, indent=2))
 def sh(cmd, check=True, cwd=None, timeout=None):
@@ -97,6 +100,7 @@ def app(name, args, out, timeout=3*3600):
 def q(s):  # shell-quote a --set value
     return "'" + s.replace("'", "'\\''") + "'"
 REPORT['steps']['setup_seconds'] = round(time.time() - t); save_report()
+progress(8, 'setup', 'Engine installed on the GPU')
 ''')
 
 md("## 2. Understand the prompt (and the optional reference video)\n"
@@ -107,9 +111,11 @@ code("ANALYZE = " + repr((Path(__file__).with_name("analyze.py")).read_text()) +
 md("## 3. Keyframes – cinema-studio (FLUX 3 Klein), 9:16")
 code(r'''
 t = time.time()
+progress(15, 'stills', 'Downloading the image model')
 sh(f'{sys.executable} tools/local_backend.py download {COMFY} image-flux3', cwd=FF)
 start_serve()
 for s in SHOTS:
+    progress(16 + 19 * (s['n'] - 1) / len(SHOTS), 'stills', f"Painting still {s['n']} of {len(SHOTS)}")
     saved, secs = app('cinema-studio', f'--set prompt={q(s["prompt"])} --set aspect=9:16 --set resolution=1', ART / f'key{s["n"]}')
     s['key'] = next((x for x in (saved or []) if x.lower().endswith(('.png', '.jpg', '.webp'))), None)
     s['key_seconds'] = secs; log('keyframe', s['n'], s['key'], secs, 's')
@@ -139,7 +145,9 @@ if use_camera:
         start_serve()
     except Exception as e:
         log('camera-moves unavailable, using kenburns:', e); use_camera = False
+progress(36, 'motion', 'Loading the motion model')
 for s in SHOTS:
+    progress(37 + 43 * (s['n'] - 1) / len(SHOTS), 'motion', f"Animating shot {s['n']} of {len(SHOTS)}")
     clip = None
     if use_camera and time.time() - T0 < SETTINGS['total_budget_seconds']:
         saved, secs = app('camera-moves', f'--file "image={s["key"]}" --set prompt={q(s["prompt"])} --set "camera={s["move"]}" '
@@ -158,6 +166,7 @@ REPORT['steps']['motion_seconds'] = round(time.time() - t); REPORT['shots'] = SH
 md("## 5. Sound – sfx (Stable Audio 3), optional")
 code(r'''
 t = time.time(); AUDIO = None
+progress(82, 'sound', 'Making the sound')
 SOUND = {'AI': 'cinematic electronic ambience, deep synth pulse, soft digital whooshes',
          'Astrology': 'ethereal cosmic ambience, shimmering bells, slow deep drone',
          'Bhagavad Gita': 'calm Indian temple ambience, tanpura drone, soft bells, gentle wind'}.get(JOB['theme'], 'cinematic ambience')
@@ -181,6 +190,7 @@ REPORT['steps']['sound_seconds'] = round(time.time() - t); save_report()
 md("## 6. Assemble – 1080×1920, 30 fps, crossfades, animated title")
 code(r'''
 t = time.time()
+progress(90, 'edit', 'Editing the reel: cuts, title, music')
 FONT = sh('fc-match -f "%{file}" "DejaVu Sans:bold"', check=False).stdout.strip() or '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 norm = []
 for s in SHOTS:  # every clip to the same size, rate and length
@@ -216,6 +226,7 @@ REPORT['reel_seconds'] = round(total, 1); REPORT['probe'] = probe
 REPORT['engine'] = 'Freefield cinema-studio + ' + ', '.join(sorted({s['motion'].strip() for s in SHOTS})) + (' + sfx' if AUDIO else '')
 REPORT['steps']['assemble_seconds'] = round(time.time() - t); save_report()
 log('reel ready:', OUT / 'reel.mp4', round(total, 1), 's')
+progress(97, 'edit', 'Reel finished, publishing')
 ''')
 
 md("## 7. Clean the output folder (only reel.mp4, report.json, run.log are downloaded)")
