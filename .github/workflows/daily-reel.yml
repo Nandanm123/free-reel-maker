@@ -51,7 +51,9 @@ jobs:
         if: steps.pick.outputs.none != '1'
         run: |
           python3 scripts/make_kernel.py job.json build/kernel "$KAGGLE_USERNAME/$KERNEL_SLUG"
-          kaggle kernels push -p build/kernel --accelerator NvidiaTeslaT4
+          # No --accelerator flag: with it, T4 runs sat in Kaggle's queue for hours; "enable_gpu": true
+          # in kernel-metadata.json alone still gives GPU T4 x2 and starts in seconds.
+          kaggle kernels push -p build/kernel
           python3 scripts/progress.py "${{ steps.pick.outputs.id }}" queued || true
 
       - name: Wait for Kaggle (poll every 2 min, up to 5 h)
@@ -63,6 +65,10 @@ jobs:
             echo "$(date -u +%H:%M) $S"
             kaggle kernels logs "$KAGGLE_USERNAME/$KERNEL_SLUG" > /tmp/kaggle.log 2>/dev/null || true
             python3 scripts/progress.py "${{ steps.pick.outputs.id }}" "$S" /tmp/kaggle.log || true
+            # Still queued after 20 min: push the same notebook again (Kaggle staff advise cancel + retry).
+            if [ "$i" = 10 ] || [ "$i" = 30 ]; then
+              case "$S" in *QUEUED*|*queued*) echo "still queued, pushing again"; kaggle kernels push -p build/kernel || true ;; esac
+            fi
             case "$S" in
               *COMPLETE*) exit 0 ;;
               *ERROR*|*CANCEL*) echo "Kaggle run failed: $S"; exit 1 ;;
