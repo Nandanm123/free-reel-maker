@@ -48,6 +48,26 @@
       "status": "failed",
       "added": "2026-12-07T16:15+05:30",
       "updated": "2026-12-07T22:04+05:30"
+    },
+    {
+      "id": "2026-12-09-4",
+      "date": "2026-12-09",
+      "run": "now",
+      "theme": "Bhagavad Gita",
+      "title": "",
+      "prompt": "BG-1.1-English.srt\nBG-1.1-Kannada.srt\nBG-1.1-narration-scripts.md\nBG-1.1-reel-maker-prompt.md\nBG-1.1-reel-maker-prompts-full-68s.md",
+      "scenes": [
+        "BG-1.1-English.srt",
+        "BG-1.1-Kannada.srt",
+        "BG-1.1-narration-scripts.md",
+        "BG-1.1-reel-maker-prompt.md",
+        "BG-1.1-reel-maker-prompts-full-68s.md"
+      ],
+      "ref_video": "",
+      "use_ref_audio": false,
+      "req": "rmxfm3mcjkz19",
+      "status": "queued",
+      "added": "2026-12-09T09:42+05:30"
     }
   ]
 }
