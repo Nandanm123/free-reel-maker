@@ -1,0 +1,34 @@
+name: Bhagavad Gita 1.1 Kaggle delivery
+on:
+  push:
+    branches: [codex/bg-1-1-kaggle]
+    paths: [.github/workflows/bg11-kaggle.yml]
+permissions:
+  contents: read
+concurrency:
+  group: bg11-kaggle
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install -q "kaggle>=2.2" six
+      - name: Retrieve the existing engine log
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          mkdir -p diagnostics
+          kernel="$KAGGLE_USERNAME/free-reel-maker-engine"
+          kaggle kernels status "$kernel"
+          kaggle kernels logs "$kernel" > diagnostics/kaggle-engine.log
+          test -s diagnostics/kaggle-engine.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kaggle-engine-log
+          path: diagnostics/kaggle-engine.log
+          retention-days: 3
