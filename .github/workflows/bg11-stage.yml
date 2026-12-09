@@ -1,0 +1,44 @@
+name: Stage Bhagavad Gita shot batch
+on:
+  push:
+    branches: [codex/bg-1-1-shot-batch]
+    paths: [.github/workflows/bg11-stage.yml, kaggle/BG-1.1-batch.ipynb]
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install -q 'kaggle>=2.2' six
+      - name: Save the private notebook without executing it
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          mkdir -p batch
+          cp kaggle/BG-1.1-batch.ipynb batch/
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          slug = "bhagavad-gita-1-1-shot-batch"
+          Path("batch/kernel-metadata.json").write_text(json.dumps({
+              "id": f"{os.environ['KAGGLE_USERNAME']}/{slug}",
+              "title": "Bhagavad Gita 1 1 Shot Batch",
+              "code_file": "BG-1.1-batch.ipynb",
+              "language": "python",
+              "kernel_type": "notebook",
+              "is_private": True,
+              "enable_gpu": True,
+              "enable_internet": True,
+              "dataset_sources": [],
+              "competition_sources": [],
+              "kernel_sources": [],
+          }))
+          PY
+          kaggle kernels push -p batch --no-run
