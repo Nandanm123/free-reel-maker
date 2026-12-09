@@ -1,0 +1,123 @@
+name: Render Bhagavad Gita shot batch
+on:
+  push:
+    branches: [codex/bg-1-1-shot-batch]
+    paths: [.github/workflows/bg11-run.yml, kaggle/BG-1.1-open-batch.ipynb]
+permissions:
+  contents: read
+concurrency:
+  group: bg11-open-shot-batch
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 165
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install -q 'kaggle>=2.2' six
+      - name: Start the 20-shot private notebook on Kaggle
+        id: push
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          mkdir -p batch clips
+          cp kaggle/BG-1.1-open-batch.ipynb batch/
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          Path("batch/kernel-metadata.json").write_text(json.dumps({
+              "id": f"{os.environ['KAGGLE_USERNAME']}/bhagavad-gita-1-1-open-shots",
+              "title": "Bhagavad Gita 1 1 Open Shots",
+              "code_file": "BG-1.1-open-batch.ipynb",
+              "language": "python",
+              "kernel_type": "notebook",
+              "is_private": True,
+              "enable_gpu": True,
+              "enable_internet": True,
+              "dataset_sources": [],
+              "competition_sources": [],
+              "kernel_sources": [],
+          }))
+          PY
+          kaggle kernels push -p batch
+      - name: Wait for the GPU and watch shot progress
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          kernel="$KAGGLE_USERNAME/bhagavad-gita-1-1-open-shots"
+          for attempt in $(seq 1 155); do
+            state=$(kaggle kernels status "$kernel" 2>&1 || true)
+            echo "$state"
+            if kaggle kernels logs "$kernel" > clips/engine.log 2>/dev/null; then
+              grep -F REEL_PROGRESS clips/engine.log | tail -1 || true
+            fi
+            case "$state" in
+              *KernelWorkerStatus.COMPLETE*) exit 0 ;;
+              *KernelWorkerStatus.ERROR*|*KernelWorkerStatus.CANCEL*) exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "Kaggle did not finish before the workflow deadline."
+          exit 1
+      - name: Fetch the four clips
+        if: steps.push.outcome == 'success' && always()
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          kaggle kernels output "$KAGGLE_USERNAME/bhagavad-gita-1-1-open-shots" -p clips \
+            --file-pattern '(BG-1[.]1-[ABCD][.]mp4|report[.]json|serve[.]log|run[.]log)$'
+          for part in A B C D; do test -s "clips/BG-1.1-$part.mp4"; done
+      - name: Upload clips and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bg11-kaggle-clips
+          path: clips/
+          retention-days: 7
+  edit:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bg11-kaggle-clips
+          path: clips
+      - name: Install FFmpeg and subtitle fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core
+      - name: Retrieve the timed audio and subtitle sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir inputs out
+          gh release download reel-bg-1.1 --repo "$GITHUB_REPOSITORY" --dir inputs \
+            --pattern 'reel-bg-1.1-*.mp4' --pattern 'BG-1.1-*.srt'
+      - name: Join A–D and make the English and Kannada cuts
+        run: |
+          for part in A B C D; do printf "file 'BG-1.1-%s.mp4'\n" "$part"; done > clips/parts.ffconcat
+          ffmpeg -nostdin -v error -f concat -safe 1 -i clips/parts.ffconcat -c copy picture.mp4
+          for lang in English Kannada; do
+            case "$lang" in English) code=en ;; Kannada) code=kn ;; esac
+            output="out/reel-bg-1.1-kaggle-$code.mp4"
+            style="FontName=Noto Sans,FontSize=14,Outline=2,MarginV=55,Alignment=2"
+            ffmpeg -nostdin -v error -i picture.mp4 -i "inputs/reel-bg-1.1-$code.mp4" \
+              -map 0:v:0 -map 1:a:0 -vf "subtitles=inputs/BG-1.1-$lang.srt:force_style='$style'" \
+              -c:v libx264 -preset fast -crf 19 -pix_fmt yuv420p -c:a copy -t 68 -movflags +faststart "$output"
+            ffmpeg -nostdin -v error -xerror -i "$output" -f null -
+            ffprobe -v error -show_entries stream=codec_type,width,height,duration "$output"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bg11-kaggle-finished-reels
+          path: out/*.mp4
+          if-no-files-found: error
+          retention-days: 14
