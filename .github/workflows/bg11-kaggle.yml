@@ -32,3 +32,56 @@ jobs:
           name: kaggle-engine-log
           path: diagnostics/kaggle-engine.log
           retention-days: 3
+  deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install -q "kaggle>=2.2" six
+      - name: Stage the seven release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir inputs
+          gh release download reel-bg-1.1 --repo "$GITHUB_REPOSITORY" --dir inputs \
+            --pattern 'reel-bg-1.1-*.mp4' --pattern 'BG-1.1-*.srt' --pattern 'BG-1.1-*.md'
+          test "$(find inputs -maxdepth 1 -type f | wc -l)" -eq 7
+      - name: Upload a private Kaggle dataset
+        env:
+          KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+        run: |
+          slug=bhagavad-gita-shloka-1-1-reels
+          export DATASET_REF="$KAGGLE_USERNAME/$slug"
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          metadata = {
+              "title": "Bhagavad Gita 1.1 English and Kannada Reels",
+              "id": os.environ["DATASET_REF"],
+              "licenses": [{"name": "other"}],
+              "description": "English and Kannada 68-second reels with subtitles, narration scripts and shot prompts."
+          }
+          Path("inputs/dataset-metadata.json").write_text(json.dumps(metadata))
+          PY
+          kaggle datasets create -p inputs --keep-tabular
+          for attempt in $(seq 1 18); do
+            if listings=$(kaggle datasets files "$DATASET_REF" 2>/dev/null); then
+              if grep -q 'reel-bg-1.1-en.mp4' <<< "$listings" &&
+                 grep -q 'reel-bg-1.1-kn.mp4' <<< "$listings" &&
+                 grep -q 'BG-1.1-English.srt' <<< "$listings" &&
+                 grep -q 'BG-1.1-Kannada.srt' <<< "$listings" &&
+                 grep -q 'BG-1.1-narration-scripts.md' <<< "$listings" &&
+                 grep -q 'BG-1.1-reel-maker-prompt.md' <<< "$listings" &&
+                 grep -q 'BG-1.1-reel-maker-prompts-full-68s.md' <<< "$listings"; then
+                printf '%s\n' "$listings"
+                exit 0
+              fi
+            fi
+            sleep 5
+          done
+          echo "Kaggle did not confirm all seven files."
+          exit 1
