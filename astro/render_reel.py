@@ -15,10 +15,12 @@ JOBDIR holds:
   sound.wav      background sound (optional; without it our own tanpura-like drone is made here by code)
 """
 import json, math, os, subprocess, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, features
 
 W, H, FPS = 1080, 1920, 30
+POLE = (0.5, 0.40)    # where the pole star sits on screen in the turning-sky scenes
 CAPTION_Y = 0.70     # Instagram covers the bottom ~20% and the right edge with its own buttons and text
 GOLD, IVORY, SOFTGOLD = (236, 186, 82), (246, 238, 220), (255, 214, 140)
 TOP, BOTTOM = (7, 9, 34), (30, 18, 74)          # the series look: deep indigo night
@@ -109,17 +111,29 @@ class Pictures:
         for n in names:
             p = os.path.join(job, "pictures", n + ".png")
             img = Image.open(p).convert("RGB") if os.path.exists(p) else None
+            if img is None:   # no painted picture: one drawn by code in the same look (astro/draw_backgrounds.py)
+                try:
+                    import draw_backgrounds as dbg
+                    img = dbg.MAKERS[n](np.random.default_rng(100 + sum(map(ord, n)))) if n in dbg.MAKERS else None
+                except Exception as e:
+                    print("no background for", n, e)
             if img is None: continue
+            if img.width == img.height and img.width >= 2400:   # a turning sky: kept whole, turned round its middle
+                self.pic[n] = img; continue
             s = max(W * 1.25 / img.width, H * 1.25 / img.height)   # room to move
             self.pic[n] = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
             dp = os.path.join(job, "depth", n + ".png")
             if os.path.exists(dp):
                 self.depth[n] = np.asarray(Image.open(dp).convert("L").resize(self.pic[n].size, Image.BILINEAR), np.float32) / 255
 
-    def frame(self, name, move, p, art, tint=0.3):
+    def frame(self, name, move, p, art, tint=0.3, angle=0.0):
         """The picture at progress p (0..1) of its scene, with a slow camera move, tinted toward the series look."""
         if name not in self.pic: return art.gradient.copy()
         img = self.pic[name]; iw, ih = img.size
+        if iw == ih and iw >= 2400:   # turn the sky round the pole star, which sits at POLE on screen
+            c, s_ = math.cos(math.radians(angle)), math.sin(math.radians(angle)); px, py = POLE[0] * W, POLE[1] * H
+            out = img.transform((W, H), Image.AFFINE, (c, -s_, iw / 2 - c * px + s_ * py, s_, c, ih / 2 - s_ * px - c * py), Image.BILINEAR)
+            return Image.blend(out, art.gradient, tint) if tint else out
         z0, z1, x0, x1, y0, y1 = {"in": (1.0, 1.12, .5, .5, .5, .5), "out": (1.12, 1.0, .5, .5, .5, .5),
                                    "left": (1.1, 1.1, .62, .38, .5, .5), "right": (1.1, 1.1, .38, .62, .5, .5),
                                    "up": (1.1, 1.1, .5, .5, .62, .38), "glide-stop": (1.0, 1.22, .3, .62, .55, .52),
@@ -148,6 +162,13 @@ class Stars:
     def draw(self, cv, art, t, rush=0.0, alpha=1.0, center=(W / 2, H * 0.45)):
         """Twinkling stars; rush (0..1) pushes them out from the centre as if we fly towards them."""
         s = 1 + rush * 2.2 * self.depth
+        if rush > 0.05:   # streaks: each star drawn as a short line pointing out from the centre
+            ov = Image.new("RGBA", cv.size); d = ImageDraw.Draw(ov)
+            for (x, y), dp, k in zip(self.xy, self.depth, s):
+                k0 = 1 + (rush * 0.55) * 2.2 * dp
+                d.line([(center[0] + x * k0, center[1] + y * k0), (center[0] + x * k, center[1] + y * k)],
+                       fill=IVORY + (int(200 * rush * dp),), width=2)
+            cv.alpha_composite(ov)
         for (x, y), sz, ph, dp, k in zip(self.xy, self.size, self.phase, self.depth, s):
             X, Y = center[0] + x * k, center[1] + y * k
             if -20 < X < W + 20 and -20 < Y < H + 20:
@@ -241,13 +262,14 @@ def draw_rings(cv, art, t, cx, cy, frozen=None, alpha=1.0):
     put(cv, art.glow(10, IVORY), cx, cy, alpha)
 
 
-NINE = [(0, 0.3), (1, 2.1), (1, 4.6), (2, 1.0), (2, 3.4), (3, 5.5), (3, 2.6), (4, 0.9), (4, 4.0)]   # ring, angle
+NINE = [(0, 3.9), (1, 4.3), (1, 5.4), (2, 3.6), (2, 4.9), (3, 4.1), (3, 5.7), (4, 3.45), (4, 5.0)]   # ring, angle: all above the centre
 
 
-def draw_birth(cv, art, t, cx, cy, alpha=1.0, frozen_at=0.0):
-    draw_rings(cv, art, t, cx, cy, frozen=frozen_at, alpha=alpha * 0.7)
-    fl = math.exp(-((t - 0.35) / 0.25) ** 2)
-    put(cv, art.glow(40 + 120 * fl, IVORY), cx, cy, alpha * fl)
+def draw_birth(cv, art, t, cx, cy, alpha=1.0, frozen_at=0.0, lights_only=False):
+    if not lights_only:
+        draw_rings(cv, art, t, cx, cy, frozen=frozen_at, alpha=alpha * 0.7)
+        fl = math.exp(-((t - 0.35) / 0.25) ** 2)
+        put(cv, art.glow(round(40 + 120 * fl), IVORY), cx, cy, alpha * fl)
     rs = [130, 220, 310, 400, 490]; d = ImageDraw.Draw(cv)
     for k, (ring, ang) in enumerate(NINE):
         x, y = cx + rs[ring] * math.cos(ang), cy + rs[ring] * math.sin(ang) * 0.95
@@ -274,6 +296,7 @@ def draw_lamps(cv, art, t, p, n=6):
         d.ellipse([x - sz * 1.4, y - sz * 0.35, x + sz * 1.4, y + sz * 0.45], fill=(122, 82, 34, 255))     # the lamp's bowl
         d.ellipse([x - sz * 1.4, y - sz * 0.5, x + sz * 1.4, y - sz * 0.05], fill=(168, 118, 52, 255))
         fl = 1 + 0.08 * math.sin(t * 11 + k * 1.7) + 0.05 * math.sin(t * 23 + k)
+        put(cv, art.glow(round(sz * 2.6, 1), (255, 150, 60), 0.0), x, top + 4 * zoom, 0.55 * fl)   # light on the ledge
         put(cv, art.glow(round(sz * 1.3 * fl, 1), (255, 170, 70), 0.6), x, y - sz * 0.9, 0.9)
         put(cv, art.glow(round(sz * 0.38 * fl, 1), (255, 236, 190)), x, y - sz * 0.75, 1.0)
 
@@ -327,7 +350,9 @@ def render_scene(sc, t, a, b, ctx):
     art, pics, stars, timing = ctx["art"], ctx["pics"], ctx["stars"], ctx["timing"]
     p, lt = (t - a) / max(0.01, b - a), t - a
     fx = sc.get("fx", "sky")
-    cv = pics.frame(sc.get("picture", "sky"), sc.get("move", "in"), p, art, tint=sc.get("tint", 0.35)).convert("RGBA")
+    move = sc.get("move", "in")
+    angle = 2.2 * (a if move == "spin-stop" else t)        # degrees: the sky turns slowly, and stops at the birth
+    cv = pics.frame(sc.get("picture", "sky"), move, p, art, tint=sc.get("tint", 0.35), angle=angle).convert("RGBA")
     if fx not in ("lamps",): stars.draw(cv, art, t, rush=(1 - ease_out(lt / 1.1)) if fx == "rush" else 0.0, alpha=0.8 if fx == "rush" else 0.45)
     cx, cy = W / 2, H * 0.43
     if fx == "eye":
@@ -344,9 +369,16 @@ def render_scene(sc, t, a, b, ctx):
         for side in (-1, 1):
             put(cv, art.glow(20 + 14 * k, GOLD), cx + side * 230 * (1 - k), H * 0.47 - (H * 0.47 - H * 0.24) * up, 1 - 0.8 * ease((lt - 2.1) / 0.4))
     elif fx == "rings":
-        draw_rings(cv, art, t, cx, cy)
+        draw_rings(cv, art, t, POLE[0] * W, POLE[1] * H, alpha=0.75)
     elif fx == "birth":
-        draw_birth(cv, art, lt, cx, cy * 0.92, frozen_at=a)
+        draw_birth(cv, art, lt, POLE[0] * W, POLE[1] * H, frozen_at=a)
+    if sc.get("tower"):   # the temple tower in front of the turning sky, still
+        if "tower" not in art.sprites:
+            import draw_backgrounds as dbg
+            art.sprites["tower"] = dbg.tower_layer()
+        cv.alpha_composite(art.sprites["tower"])
+        if fx == "birth":   # the nine lights and their lines stay in front of the tower
+            draw_birth(cv, art, lt, POLE[0] * W, POLE[1] * H, frozen_at=a, lights_only=True)
     elif fx == "chart":
         draw_chart(cv, art, cx, cy, 760, drawn=lt / 2.6, dots=(lt - 2.6) / 1.6)
     elif fx == "chart-sweep":
@@ -364,7 +396,11 @@ def render_scene(sc, t, a, b, ctx):
         k = ease((t - wt) / 0.35)
         gold = tuple(w.get("gold", ())) if t >= wt + w.get("gold_after", 0) else ()
         spr = art.text(w["text"], w.get("size", 76), IVORY, gold=gold, max_w=w.get("max_w", 940))
-        put(cv, spr, w.get("x", 0.5) * W, w.get("y", 0.14) * H + 24 * (1 - k), k)
+        if w.get("pop"):   # lands with a small zoom: big at once, settling in half a second
+            z = 1 + 0.14 * (1 - ease_out((t - wt) / 0.5))
+            if z > 1.001: spr = spr.resize((int(spr.width * z), int(spr.height * z)), Image.BILINEAR)
+            k = min(1, (t - wt) / 0.12)
+        put(cv, spr, w.get("x", 0.5) * W, w.get("y", 0.14) * H + (0 if w.get("pop") else 24 * (1 - k)), k)
     return cv
 
 
