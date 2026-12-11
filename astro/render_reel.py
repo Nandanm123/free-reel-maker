@@ -43,8 +43,10 @@ class Art:
         g = np.linspace(0, 1, H)[:, None, None]
         self.gradient = Image.fromarray((np.array(TOP) * (1 - g) + np.array(BOTTOM) * g).repeat(W, 1).astype(np.uint8))
         v = np.zeros((H, W, 4), np.uint8); a = np.clip((np.linspace(0, 1, H) - 0.62) / 0.38, 0, 1) ** 1.6 * 175
-        v[..., 3] = a[:, None].astype(np.uint8)
-        self.shade = Image.fromarray(v, "RGBA")          # darker bottom so captions read well on any picture
+        yy, xx = np.mgrid[0:H, 0:W]; r = np.sqrt(((xx - W / 2) / (W * 0.62)) ** 2 + ((yy - H * 0.45) / (H * 0.62)) ** 2)
+        vig = np.clip((r - 0.55) / 0.6, 0, 1) ** 1.5 * 150     # a soft dark frame round the edges
+        v[..., 3] = np.maximum(a[:, None], vig).astype(np.uint8)
+        self.shade = Image.fromarray(v, "RGBA")          # darker bottom so captions read well, and the edge frame
 
     def font(self, size, weight="Bold"):
         k = (size, weight)
@@ -169,6 +171,10 @@ def draw_eye(cv, art, t, cx, cy, R, form=1.0, open_=1.0, alpha=1.0, spin=0.0, pu
         ov = Image.new("RGBA", cv.size); d = ImageDraw.Draw(ov); la = int(210 * alpha * ease((form - 0.9) / 0.4))
         for pts in (up, lo):
             d.line([tuple(p) for p in pts], fill=GOLD + (la,), width=max(2, int(5 * sc)), joint="curve")
+        halo = Image.new("RGBA", cv.size); dh = ImageDraw.Draw(halo)
+        for pts in (up, lo):
+            dh.line([tuple(p) for p in pts], fill=SOFTGOLD + (int(min(255, la * 1.1)),), width=max(8, int(34 * sc)), joint="curve")
+        cv.alpha_composite(halo.filter(ImageFilter.GaussianBlur(max(4, 14 * sc))))   # a soft glow round the outline
         cv.alpha_composite(ov.filter(ImageFilter.GaussianBlur(1.2)) if sc > 0.6 else ov)
     for i, (x, y) in enumerate(np.concatenate([up, lo])):
         f = ease_out(form * 1.25 - (i % 23) / 23 * 0.25)
@@ -181,7 +187,7 @@ def draw_eye(cv, art, t, cx, cy, R, form=1.0, open_=1.0, alpha=1.0, spin=0.0, pu
         cv.alpha_composite(ov)
         for k in range(9):
             ang = spin + k * 2 * math.pi / 9
-            put(cv, art.glow(max(4, 9 * sc), GOLD), cx + ri * math.cos(ang), cy + ri * math.sin(ang) * 0.92, a)
+            put(cv, art.glow(round(max(5, 17 * sc), 1), GOLD), cx + ri * math.cos(ang), cy + ri * math.sin(ang) * 0.92, a)
         if pupil > 0: put(cv, art.glow((14 + 16 * pupil) * sc, IVORY), cx, cy, a * pupil)
         if chart is not None: draw_chart(cv, art, cx, cy, ri * 1.15, 1.0, alpha=a * chart, dots=1.0, light=False)
 
