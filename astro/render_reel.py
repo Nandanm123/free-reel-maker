@@ -554,17 +554,17 @@ def main():
         snd = os.path.join(tmp, "bed.wav"); make_bed(snd, total)
     acc = os.path.join(tmp, "accents.wav"); make_accents(acc, total, reel, times)
     voice = os.path.join(job, "voice.m4a")
-    # the voice on top (-14 LUFS in the end); the drone about 16 dB under it and pushed down further while he speaks;
+    # all in stereo (the voice may carry a soft hall around it). the voice on top (-14 LUFS in the end); the drone about 16 dB under it and pushed down further while he speaks;
     # the accents a little louder than the drone, also pushed down under the voice
-    fc = (f"[1:a]aresample=48000,apad,atrim={t0}:{t1},asetpts=PTS-STARTPTS,asplit=3[v][k1][k2];"
-          f"[2:a]aresample=48000,aloop=loop=-1:size=2e9,atrim={t0}:{t1},asetpts=PTS-STARTPTS,loudnorm=I=-32:TP=-9,"
+    fc = (f"[1:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim={t0}:{t1},asetpts=PTS-STARTPTS,asplit=3[v][k1][k2];"
+          f"[2:a]aresample=48000,aformat=channel_layouts=stereo,aloop=loop=-1:size=2e9,atrim={t0}:{t1},asetpts=PTS-STARTPTS,loudnorm=I=-32:TP=-9,"
           f"afade=t=in:d=0.3,afade=t=out:st={max(0, t1 - t0 - 1.2):.2f}:d=1.2[bg];"
-          f"[3:a]aresample=48000,atrim={t0}:{t1},asetpts=PTS-STARTPTS,volume=0.5[fx];"
+          f"[3:a]aresample=48000,aformat=channel_layouts=stereo,atrim={t0}:{t1},asetpts=PTS-STARTPTS,volume=0.5[fx];"
           f"[bg][k1]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=400[duck];"
           f"[fx][k2]sidechaincompress=threshold=0.05:ratio=2:attack=10:release=300[fxd];"
           f"[v][duck][fxd]amix=inputs=3:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[a]")
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", vid, "-i", voice, "-i", snd, "-i", acc, "-filter_complex", fc,
-                    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000",
                     "-t", f"{t1 - t0:.3f}", "-movflags", "+faststart", out], check=True)
     print("reel:", out, f"{t1 - t0:.1f} s")
 
