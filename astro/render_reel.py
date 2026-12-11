@@ -12,7 +12,7 @@ JOBDIR holds:
   timing.json    when every sentence and word is said (from the same Mac step)
   pictures/      NAME.png for every picture the scenes use (AI-made on Kaggle; anything else as a stand-in)
   depth/         NAME.png depth maps (optional: white = near); pictures with one move with 3D-like depth
-  sound.wav      background sound (optional; without it a quiet drone and bells are made here by code)
+  sound.wav      background sound (optional; without it our own tanpura-like drone is made here by code)
 """
 import json, math, os, subprocess, sys, tempfile
 import numpy as np
@@ -362,22 +362,85 @@ def render_scene(sc, t, a, b, ctx):
     return cv
 
 
-def make_sound(path, total, cuts, sr=48000):
-    """Our own quiet background, made here by code: a low drone and soft bells at scene changes."""
-    t = np.arange(int(total * sr)) / sr; out = np.zeros_like(t)
-    for f, g in ((65.4, 1.0), (98.0, 0.55), (130.8, 0.35), (196.0, 0.12)):
-        for h in range(1, 6): out += g / h ** 1.6 * np.sin(2 * math.pi * f * h * t + h) * (0.75 + 0.25 * np.sin(2 * math.pi * 0.07 * t + f))
-    out *= 0.08
-    for c in cuts[1:]:
-        i = int(c * sr); n = min(len(t) - i, int(3.5 * sr))
-        if n <= 0: continue
-        tb = np.arange(n) / sr
-        for ratio, g in ((1, 1), (2.76, 0.4), (5.4, 0.2)):
-            out[i:i + n] += 0.05 * g * np.sin(2 * math.pi * 880 * ratio * tb) * np.exp(-tb * (1.4 + ratio * 0.4))
-    out *= np.minimum(1, np.minimum(t / 0.4, (total - t) / 1.2))
+def _wav(path, x, sr):
     import wave
     with wave.open(path, "wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(out, -1, 1) * 32767).astype(np.int16).tobytes())
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes((np.clip(x, -1, 1) * 32767).astype(np.int16).tobytes())
+
+
+def _add(out, x, at, sr, gain=1.0):
+    i = int(at * sr)
+    if i >= len(out): return
+    n = min(len(x), len(out) - max(0, i)); out[max(0, i):max(0, i) + n] += gain * x[:n]
+
+
+def _pluck(f, sr, secs=5.0, seed=0):
+    """One tanpura-like pluck: many harmonics, the upper ones swelling a moment after the attack (the buzz of the
+    bridge), a long fade."""
+    r = np.random.default_rng(seed); t = np.arange(int(secs * sr)) / sr; x = np.zeros_like(t)
+    f = f * (1 + r.normal(0, 0.0007)); bump = (t / 0.35) * np.exp(1 - t / 0.35)
+    for h in range(1, 26):
+        if f * h > sr / 2.3: break
+        env = np.exp(-t / (4.0 / (1 + 0.07 * h))) * (1 + (1.4 if h > 3 else 0) * bump)
+        x += env / h ** 1.15 * np.sin(2 * math.pi * f * h * t + r.uniform(0, 6.28))
+    return x * np.minimum(1, t / 0.006)
+
+
+def _bell(f, sr, secs=4.0):
+    t = np.arange(int(secs * sr)) / sr; x = np.zeros_like(t)
+    for ratio, g, tau in ((1, 1, 1.6), (2.0, 0.5, 1.1), (2.76, 0.45, 0.8), (4.07, 0.25, 0.5), (5.4, 0.18, 0.35)):
+        x += g * np.sin(2 * math.pi * f * ratio * t) * np.exp(-t / tau)
+    return x * np.minimum(1, t / 0.004)
+
+
+def _noise_sweep(sr, secs, f0, f1, seed=1):
+    """A rush of air: noise through a band that slides from f0 to f1 Hz."""
+    from scipy.signal import butter, sosfilt
+    r = np.random.default_rng(seed); n = int(secs * sr); x = r.normal(0, 1, n); out = np.zeros(n); hop = int(0.02 * sr)
+    for k, i in enumerate(range(0, n, hop)):
+        fc = f0 * (f1 / f0) ** (i / n)
+        sos = butter(2, [fc / 1.6, min(sr / 2.2, fc * 1.6)], btype="band", fs=sr, output="sos")
+        seg = sosfilt(sos, x[max(0, i - hop * 4):i + hop])[-min(hop, n - i):]
+        out[i:i + len(seg)] = seg
+    return out / (np.abs(out).max() + 1e-9)
+
+
+def make_bed(path, total, sr=48000, sa=130.81):
+    """Our own drone under the whole reel: a slow tanpura-like cycle (Pa, Sa, Sa, low Sa) and a soft low pad."""
+    t = np.arange(int(total * sr)) / sr; out = np.zeros_like(t)
+    strings = [sa * 0.75, sa, sa, sa / 2]; k = 0; at = 0.05
+    while at < total:
+        for j, f in enumerate(strings):
+            _add(out, _pluck(f, sr, seed=k), at, sr, 0.22 if j < 3 else 0.3); at += 0.95; k += 1
+        at += 0.9
+    for f, g in ((sa / 2, 0.06), (sa, 0.035), (sa * 1.5, 0.02)):
+        out += g * np.sin(2 * math.pi * f * t) * (0.7 + 0.3 * np.sin(2 * math.pi * 0.05 * t + f))
+    out *= np.minimum(1, np.minimum(t / 0.3, (total - t) / 1.5))
+    _wav(path, out / (np.abs(out).max() + 1e-9) * 0.7, sr)
+
+
+def make_accents(path, total, reel, times, sr=48000, sa=130.81):
+    """Sounds that mark what happens on screen, always our own: the stars rushing in, a low hit and a shimmer when
+    the eye opens, a bell at each scene change, a flash at the moment of birth, a last bell at the end."""
+    t = np.arange(int(total * sr)) / sr; out = np.zeros_like(t)
+    tt = np.arange(int(1.3 * sr)) / sr
+    rush = _noise_sweep(sr, 1.3, 4000, 300) * np.minimum(1, tt / 0.08) * np.exp(-tt / 0.55)
+    _add(out, rush, 0.0, sr, 0.5)
+    for (a, b), sc in zip(times, reel["scenes"]):
+        fx = sc.get("fx")
+        if a > 0.5 and fx not in ("lamps",): _add(out, _bell(sa * 4, sr), a + 0.05, sr, 0.10)
+        if fx in ("eye", "eye-chart", "end"):
+            ot = a + (1.25 if fx == "eye" else 0.1); tb = np.arange(int(2.2 * sr)) / sr
+            boom = np.sin(2 * math.pi * (46 * tb + 30 * 0.25 * (1 - np.exp(-tb / 0.25)))) * np.exp(-tb / 0.6) * np.minimum(1, tb / 0.01)
+            _add(out, boom, ot, sr, 0.55 if fx == "eye" else 0.3)
+            sh = sum(np.sin(2 * math.pi * f * tb + i) for i, f in enumerate((sa * 8, sa * 12, sa * 16, sa * 24))) / 4
+            _add(out, sh * np.minimum(1, tb / 0.3) * np.exp(-tb / 0.9), ot, sr, 0.10)
+        if fx == "birth":
+            _add(out, _bell(sa * 2, sr, 5.0), a + 0.3, sr, 0.25)
+        if fx == "lamps":
+            _add(out, _noise_sweep(sr, 1.0, 600, 2500, seed=4) * np.exp(-np.arange(sr) / sr / 0.4), a + 0.1, sr, 0.12)
+    _add(out, _bell(sa * 2, sr, 5.0), times[-1][0] + 0.3, sr, 0.3)
+    _wav(path, out / (np.abs(out).max() + 1e-9) * 0.8, sr)
 
 
 def setup(job):
@@ -439,17 +502,21 @@ def main():
             f.writelines(f"file '{x}'\n" for x in done)
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", os.path.join(tmp, "parts.txt"),
                         "-c", "copy", vid], check=True)
-    snd = os.path.join(job, "sound.wav")
+    snd = os.path.join(job, "sound.wav")          # a made background (Stable Audio on Kaggle), else our own drone
     if not os.path.exists(snd):
-        snd = os.path.join(tmp, "bed.wav"); make_sound(snd, total, [a for a, _ in times])
+        snd = os.path.join(tmp, "bed.wav"); make_bed(snd, total)
+    acc = os.path.join(tmp, "accents.wav"); make_accents(acc, total, reel, times)
     voice = os.path.join(job, "voice.m4a")
-    # the voice on top; the background about 20 dB under it, and pushed down a little more while he speaks
-    fc = (f"[1:a]aresample=48000,apad,atrim={t0}:{t1},asetpts=PTS-STARTPTS,asplit=2[v][key];"
-          f"[2:a]aresample=48000,aloop=loop=-1:size=2e9,atrim={t0}:{t1},asetpts=PTS-STARTPTS,loudnorm=I=-36:TP=-9,"
+    # the voice on top (-14 LUFS in the end); the drone about 16 dB under it and pushed down further while he speaks;
+    # the accents a little louder than the drone, also pushed down under the voice
+    fc = (f"[1:a]aresample=48000,apad,atrim={t0}:{t1},asetpts=PTS-STARTPTS,asplit=3[v][k1][k2];"
+          f"[2:a]aresample=48000,aloop=loop=-1:size=2e9,atrim={t0}:{t1},asetpts=PTS-STARTPTS,loudnorm=I=-32:TP=-9,"
           f"afade=t=in:d=0.3,afade=t=out:st={max(0, t1 - t0 - 1.2):.2f}:d=1.2[bg];"
-          f"[bg][key]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=400[duck];"
-          f"[v][duck]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[a]")
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", vid, "-i", voice, "-i", snd, "-filter_complex", fc,
+          f"[3:a]aresample=48000,atrim={t0}:{t1},asetpts=PTS-STARTPTS,volume=0.5[fx];"
+          f"[bg][k1]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=400[duck];"
+          f"[fx][k2]sidechaincompress=threshold=0.05:ratio=2:attack=10:release=300[fxd];"
+          f"[v][duck][fxd]amix=inputs=3:normalize=0:duration=first,loudnorm=I=-14:TP=-1.5:LRA=11[a]")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", vid, "-i", voice, "-i", snd, "-i", acc, "-filter_complex", fc,
                     "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
                     "-t", f"{t1 - t0:.3f}", "-movflags", "+faststart", out], check=True)
     print("reel:", out, f"{t1 - t0:.1f} s")
