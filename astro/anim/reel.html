@@ -41,7 +41,11 @@ const easeBack = x => { x = clamp(x); const c = 1.6; return 1 + (c + 1) * Math.p
 const win = (t, a, d) => clamp((t - a) / d);          // 0..1 over [a, a+d]
 function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-const bare = s => s.replace(/[.,:;?!"'“”‘’]/g, '');
+const bare = s => s.replace(/[.,:;?!"'“”‘’]/g, '').toLowerCase();
+// the spoken words that start things on screen, per language
+const KWS = { kn: { jyoti: 'ಜ್ಯೋತಿ', isha: 'ಈಶಾ', two: 'ಎರಡು', six: 'ಆರು', born: 'ಹುಟ್ಟಿದ', planets: 'ಗ್ರಹಗಳು', you: 'ನಿಮ್ಮ', influence: 'ಪ್ರಭಾವ', cosmic: 'ಕಾಸ್ಮಿಕ್' },
+  en: { jyoti: 'Jyoti', isha: 'Isha', two: 'two', six: 'six', born: 'birth', planets: 'planets', you: 'interprets', influence: 'influence', cosmic: 'cosmic' } };
+let LANG = 'kn', K = KWS.kn;
 function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 
 // glow layer: art is drawn again at half size, blurred twice and added on top
@@ -442,7 +446,7 @@ const LIGHT_BOX = [[0, 0.3, 0.35], [2, 0.5, 0.5], [3, 0.35, 0.6], [4, 0.6, 0.4],
 function boxXY(i, fx = 0.5, fy = 0.5) { const k = CH.s / 4, [bx, by] = BOXES[i]; return [CH.x - CH.s / 2 + (bx + fx) * k, CH.y - CH.s / 2 + (by + fy) * k]; }
 
 // ---------- words ----------
-function font(size, weight = 800, latin = false) { return `${weight} ${size}px ${latin ? 'NL, NK' : 'NK, NL'}`; }
+function font(size, weight = 800, latin = false) { return `${weight} ${size}px ${latin || LANG === 'en' ? 'NL, NK' : 'NK, NL'}`; }
 function layoutWords(text, size, maxW, weight) {
   ctx.font = font(size, weight); const sp = ctx.measureText(' ').width, lines = [];
   for (const raw of text.split('\n')) {
@@ -546,7 +550,7 @@ function eyeHeads(t, s, k, slots) {   // headings stacked from the top of the sa
   let y = 285;
   s.words.forEach((it, j) => {
     const sl = slots[j]; if (!sl) return;
-    const L = layoutWords(it.text, sl.size, sl.maxW ?? 920, sl.weight ?? 820), t0 = itemTime(s, it), gold = goldOf(it);
+    const L = layoutWords(sl.join ? it.text.replace(/\n/g, ' ') : it.text, sl.size, sl.maxW ?? 920, sl.weight ?? 820), t0 = itemTime(s, it), gold = goldOf(it);
     const yy = sl.y != null ? sl.y - L.lines.length * L.lh / 2 : y;
     const end = drawBlock(L, sl.x ?? CX, yy, { alpha: k, reveal: () => win(t, t0, 0.45), gold: w => gold(w) && t > t0 + 0.15 });
     if (sl.y == null) y = end + 6;
@@ -567,7 +571,7 @@ FX['two-lights'] = {
     const p = t - s.t0, up = ease(p / 0.8);
     kolam(c, t, CX, EY, 430, k * 0.12);
     eye(c, t, { x: CX, y: lerp(EY, 470, up), w: lerp(780, 300, up), a: k * lerp(1, 0.85, up), rays: 0 });
-    const tj = wordAt(3, 'ಜ್ಯೋತಿ'), te = wordAt(3, 'ಈಶಾ'), t2 = wordAt(3, 'ಎರಡು');
+    const tj = wordAt(3, K.jyoti), te = wordAt(3, K.isha), t2 = wordAt(3, K.two);
     [[300, tj], [780, te]].forEach(([x, tt], i) => {
       const hint = t2 != null ? ease((t - t2) / 0.4) * 0.45 : 0, rise = ease((t - (tt ?? 0) + 0.1) / 0.7);
       const y = lerp(990, 690, rise);
@@ -576,7 +580,7 @@ FX['two-lights'] = {
     });
   },
   words(t, s, k) {
-    const tj = wordAt(3, 'ಜ್ಯೋತಿ'), te = wordAt(3, 'ಈಶಾ');
+    const tj = wordAt(3, K.jyoti), te = wordAt(3, K.isha);
     [[300, tj, s.words[0]], [780, te, s.words[1]]].forEach(([x, tt, it]) => {
       const [a, bb] = it.text.split('\n'), p = win(t, (tt ?? 0) - 0.05, 0.45);
       const L1 = layoutWords(a, 92, 440, 850), L2 = layoutWords(bb || '', 56, 440, 700);
@@ -601,7 +605,7 @@ FX.merge = {
 FX.lamps = {
   cam: (t, s) => ({ x: lerp(160, 0, easeOut((t - s.t0) / 2.2)), y: 0, z: 1.03, rot: 0 }),
   art(c, glow, t, s, k) {
-    const p = t - s.t0, glide = lerp(240, 0, easeOut(p / 2.2)), t6 = wordAt(5, 'ಆರು') ?? s.t0 + 0.8;
+    const p = t - s.t0, glide = lerp(240, 0, easeOut(p / 2.2)), t6 = wordAt(5, K.six) ?? s.t0 + 0.8;
     torana(c, t, k, glide, easeOut(p / 1.6));
     c.save(); c.globalAlpha = k;
     if (!glow) { c.fillStyle = PAL.panel; c.beginPath(); c.roundRect(-40, 905, 1160, 120, 18); c.fill(); }
@@ -623,7 +627,7 @@ FX.rings = {
 FX.birth = {
   cam: (t, s) => ({ x: 0, y: 0, z: 1.0, rot: (t - FX.birth.s6) * 0.02 }),
   art(c, glow, t, s, k) {
-    const s6 = FX.birth.s6, tb = wordAt(7, 'ಹುಟ್ಟಿದ') ?? s.t0 + 0.4, tg = wordAt(7, 'ಗ್ರಹಗಳು') ?? tb + 1, tn = wordAt(7, 'ನಿಮ್ಮ') ?? tb + 4, tp = wordAt(7, 'ಪ್ರಭಾವ') ?? tn + 1;
+    const s6 = FX.birth.s6, tb = wordAt(7, K.born) ?? s.t0 + 0.4, tg = wordAt(7, K.planets) ?? tb + 1, tn = wordAt(7, K.you) ?? tb + 4, tp = wordAt(7, K.influence) ?? tn + 1;
     const tau = ringTau(t, s6, tb + 0.1), bright = [...Array(9)].map((_, i) => ease((t - tg - i * 0.12) / 0.3) * (1 + 0.4 * Math.sin(t * 3 + i)));
     const dim = lerp(1, 0.55, ease((t - tn) / 0.8));
     rings(c, tau, k * dim, bright);
@@ -643,18 +647,18 @@ FX.birth = {
 FX.chart = {
   cam: () => ({ x: 0, y: 0, z: 1.0, rot: 0 }),
   art(c, glow, t, s, k) {
-    const p = t - s.t0, s6 = FX.birth.s6, tb = wordAt(7, 'ಹುಟ್ಟಿದ') ?? s6 + 5, from = ringLights(ringTau(t, s6, tb + 0.1));
+    const p = t - s.t0, s6 = FX.birth.s6, tb = wordAt(7, K.born) ?? s6 + 5, from = ringLights(ringTau(t, s6, tb + 0.1));
     kolam(c, t, CX, CH.y, 440, k * 0.1);
     chartLines(c, CH.x, CH.y, CH.s, easeOut(p / 1.6), 5, k);
     LIGHT_BOX.forEach(([bi, fx, fy], i) => { const [tx, ty] = boxXY(bi, fx, fy), q = ease((p - 0.6 - i * 0.1) / 0.9);
       light(c, lerp(from[i][0], tx, q), lerp(from[i][1], ty, q), 8, k); });
   },
-  words(t, s, k) { eyeHeads(t, s, k, [{ size: 104 }, { size: 70, y: CH.y, maxW: 250 }]); },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 104 }, { size: LANG === 'en' ? 58 : 70, y: CH.y, maxW: 250 }]); },
 };
 FX['chart-sweep'] = {
   cam: (t, s) => ({ x: 0, y: 0, z: lerp(1.0, 1.04, ease((t - s.t0) / 10)), rot: 0 }),
   art(c, glow, t, s, k) {
-    const p = t - s.t0, tc = wordAt(9, 'ಕಾಸ್ಮಿಕ್') ?? s.t0 + 8;
+    const p = t - s.t0, tc = wordAt(9, K.cosmic) ?? s.t0 + 8;
     kolam(c, t, CX, CH.y, 440, k * 0.1);
     const bi = Math.floor(p / 0.62) % 12, [bx, by] = BOXES[bi], kk = CH.s / 4;
     c.save(); c.globalAlpha = k * 0.24 * (0.6 + 0.4 * Math.sin(p * 10)); c.fillStyle = GOLD;
@@ -668,7 +672,7 @@ FX['chart-sweep'] = {
       for (let i = 1; i <= Math.ceil(upto); i++) { const f = Math.min(1, upto - (i - 1)); c.lineTo(lerp(P[i - 1][0], P[i][0], f), lerp(P[i - 1][1], P[i][1], f)); }
       c.stroke(); c.restore(); }
   },
-  words(t, s, k) { eyeHeads(t, s, k, [{ size: 84 }, { size: 72, y: CH.y, maxW: 255 }]); },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 84 }, { size: LANG === 'en' ? 52 : 72, y: CH.y, maxW: 255 }]); },
 };
 FX['eye-chart'] = {
   cam: (t, s) => ({ x: 0, y: 0, z: lerp(1.0, 1.05, ease((t - s.t0) / 3)), rot: 0 }),
@@ -686,7 +690,7 @@ FX.end = {
     eye(c, t, { x: CX, y: 440, w: lerp(800, 320, ease(p / 0.7)), a: k, rays: 1 });
   },
   words(t, s, k) {
-    eyeHeads(t, s, k, [{ size: 112, y: 625 }, { size: 78, y: 770 }]);
+    eyeHeads(t, s, k, [{ size: 112, y: 625 }, { size: LANG === 'en' ? 62 : 78, y: 770, join: true, maxW: 950 }]);
     const tf = D.follow.at, f = ease((t - tf) / 0.5);
     if (f <= 0) return;
     const y = lerp(920, 850, f);
@@ -773,7 +777,7 @@ window.auditAt = function (t) {   // draws frame t, then returns the word boxes 
     top: band(0, 27), mid: band(27, 125), bottom: band(125, 192), all: band(0, 192), diff: +diff.toFixed(2) };
 };
 window.setup = async function (data) {
-  D = data; TOTAL = data.total; SAFE = !!data.safe; PAL = PALS[data.palette] || PALS.indigo;
+  D = data; TOTAL = data.total; SAFE = !!data.safe; PAL = PALS[data.palette] || PALS.indigo; LANG = data.lang || 'kn'; K = KWS[LANG] || KWS.kn;
   await document.fonts.load('800 60px NK', 'ಕನ್ನಡ'); await document.fonts.load('800 60px NL', 'Follow @a'); await document.fonts.ready;
   SC = data.scenes.map((s, i) => ({ ...s, t0: i === 0 ? 0 : Math.max(0, lineStart(s.lines[0]) - 0.22) }));
   FX.birth.s6 = (SC.find(s => s.fx === 'rings') || SC[0]).t0;

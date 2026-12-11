@@ -24,7 +24,7 @@ const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/M
 const reel = JSON.parse(fs.readFileSync(path.join(reelDir, 'reel.json'), 'utf8'));
 const timing = JSON.parse(fs.readFileSync(path.join(reelDir, 'timing.json'), 'utf8'));
 const data = {
-  timing, scenes: reel.scenes, total: TOTAL, safe: args.includes('--safe'), palette: opt('--palette', reel.palette || 'indigo'),
+  timing, scenes: reel.scenes, total: TOTAL, safe: args.includes('--safe'), palette: opt('--palette', reel.palette || 'indigo'), lang: reel.lang || 'kn',
   follow: { handle: reel.follow?.handle || '@nandan_verse_555', text: reel.follow?.text || 'ಇನ್ನಷ್ಟು ತಿಳಿಯಲು ಫಾಲೋ ಮಾಡಿ',
             button: reel.follow?.button || 'Follow', at: reel.follow?.at ?? timing.sentences.at(-1).start + 1.2 },
 };
