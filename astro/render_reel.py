@@ -26,6 +26,11 @@ GOLD, IVORY, SOFTGOLD = (236, 186, 82), (246, 238, 220), (255, 214, 140)
 TOP, BOTTOM = (7, 9, 34), (30, 18, 74)          # the series look: deep indigo night
 HERE = os.path.dirname(os.path.abspath(__file__))
 FONT = os.path.join(HERE, "fonts", "NotoSansKannada.ttf")
+FONT_EN = os.path.join(HERE, "fonts", "NotoSans.ttf")   # English reels: Noto Sans (OFL), same family, with a real bold
+
+
+def is_latin(s):   # no Kannada letters in it
+    return not any("\u0c80" <= c <= "\u0cff" for c in s)
 
 
 def ease(x):
@@ -50,10 +55,10 @@ class Art:
         v[..., 3] = np.maximum(a[:, None], vig).astype(np.uint8)
         self.shade = Image.fromarray(v, "RGBA")          # darker bottom so captions read well, and the edge frame
 
-    def font(self, size, weight="Bold"):
-        k = (size, weight)
+    def font(self, size, weight="Bold", latin=False):
+        k = (size, weight, latin)
         if k not in self.fonts:
-            f = ImageFont.truetype(FONT, size, layout_engine=ImageFont.Layout.RAQM)
+            f = ImageFont.truetype(FONT_EN if latin and os.path.exists(FONT_EN) else FONT, size, layout_engine=ImageFont.Layout.RAQM)
             try: f.set_variation_by_name(weight)
             except Exception: pass
             self.fonts[k] = f
@@ -73,7 +78,7 @@ class Art:
         """Kannada text as an RGBA sprite, centred lines; words in `gold` are drawn gold. Wraps at max_w."""
         k = (s, size, color, tuple(gold), weight, max_w, shadow)
         if k in self.texts: return self.texts[k]
-        f = self.font(size, weight); sp = f.getlength(" ")
+        f = self.font(size, weight, latin=is_latin(s)); sp = f.getlength(" ")
         lines, cur = [], []
         for part in s.split("\n"):
             for w in part.split(" "):
@@ -323,7 +328,7 @@ def word_time(timing, line, word):
 
 def caption_chunks(timing, art, max_words=4, max_w=900):
     """2 to 4 spoken words at a time; each chunk knows when each of its words is said."""
-    out, f = [], art.font(64)
+    out, f = [], art.font(64, latin=is_latin(" ".join(s["text"] for s in timing["sentences"])))
     for s in timing["sentences"]:
         ws = s["words"]; n = math.ceil(len(ws) / max_words)
         while True:   # the fewest even chunks that each fit on one line

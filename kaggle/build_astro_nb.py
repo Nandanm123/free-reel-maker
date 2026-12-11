@@ -71,7 +71,7 @@ REEL = json.loads((JOBDIR / 'reel.json').read_text()); TIMING = json.loads((JOBD
 log('reel', REEL['id'], len(REEL['scenes']), 'scenes, voice', TIMING['seconds'], 's')
 ENGINE = Path('/tmp/astro-engine'); (ENGINE / 'fonts').mkdir(parents=True, exist_ok=True)
 raw = f"https://raw.githubusercontent.com/{SETTINGS['repo']}/{JOB.get('engine_ref') or 'main'}/astro"
-for f in ('render_reel.py', 'draw_backgrounds.py', 'fonts/NotoSansKannada.ttf', 'fonts/OFL.txt'):
+for f in ('render_reel.py', 'draw_backgrounds.py', 'fonts/NotoSansKannada.ttf', 'fonts/NotoSans.ttf', 'fonts/OFL.txt'):
     urllib.request.urlretrieve(f'{raw}/{f}', ENGINE / f)
 from PIL import features
 if not features.check('raqm'):   # raqm joins Kannada letters; without it the captions would be broken
