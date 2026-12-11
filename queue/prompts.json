@@ -1,5 +1,16 @@
 {
   "version": 1,
+  "reserved": [
+    {
+      "weekdays": [
+        0,
+        3
+      ],
+      "from": "2026-12-14",
+      "to": "2027-02-12",
+      "for": "Kannada astrology reels (made Mon and Thu, posted Tue and Fri)"
+    }
+  ],
   "items": [
     {
       "id": "2026-12-08-1",
