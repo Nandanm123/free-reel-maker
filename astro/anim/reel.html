@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<!--
+  Animated astro reel, drawn on one 1080x1920 canvas. Chrome shapes the Kannada letters (HarfBuzz).
+  render.mjs loads this page, calls setup(data) once, then renderAt(t) for every frame and reads the canvas.
+  Layout follows Meta's Reels safe zone (14% top, 35% bottom, 6% sides clear): headings from y 285, the picture in
+  the middle, captions centred at y 1100, nothing that matters below y 1248 or near the right edge low down.
+  Pictures carry no letters or numbers that state facts; all words come from the approved script (reel.json).
+-->
+<style>
+  @font-face { font-family: NK; src: url("../fonts/NotoSansKannada.ttf"); font-weight: 100 900; }
+  @font-face { font-family: NL; src: url("../fonts/NotoSans.ttf"); font-weight: 100 900; }
+  html, body { margin: 0; background: #000; }
+  canvas { display: block; }
+</style></head>
+<body><canvas id="c" width="1080" height="1920"></canvas>
+<script>
+const W = 1080, H = 1920, CX = 540, EY = 790;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const GOLD = '#F6C85F', GOLD_HI = '#FFF0BF', IVORY = '#FFF8E8', INK = 'rgba(8,5,26,0.92)';
+let D = null, SC = [], CAP = [], TOTAL = 60, SAFE = false;
+// colour palettes: the gold lines and words stay the same; sky, clouds, land and water change
+const PALS = {
+  indigo:  { sky: ['#2b1f6e', '#1a1450', '#0d0b2e', '#08071f'], clouds: ['128,78,210', '52,118,186', '176,66,160', '214,156,72', '96,60,190'], glow: null,
+             hill: '#1b1548', spire: '#211a55', land: ['#0d0b29', '#100d30', '#0c0a27'], water: ['#16113f', '#06051a'], strip: '#0a0722', iris: ['#2a1f66', '#0b0826'], deep: '#05041a', panel: '#0b0828' },
+  peacock: { sky: ['#0f5a68', '#0a3d52', '#072a3d', '#041a28'], clouds: ['40,150,160', '30,100,150', '90,170,150', '214,170,90', '50,120,170'], glow: '255,190,110',
+             hill: '#0a3442', spire: '#0d3e4c', land: ['#06202b', '#082733', '#061d27'], water: ['#0b3b4a', '#03141c'], strip: '#04161f', iris: ['#12586a', '#052530'], deep: '#021016', panel: '#051c26' },
+  saffron: { sky: ['#5a2350', '#3a1745', '#1f0f33', '#120a22'], clouds: ['200,90,90', '150,70,150', '230,140,70', '240,180,90', '120,60,140'], glow: '255,150,70',
+             hill: '#2a1238', spire: '#331645', land: ['#170a24', '#1c0d2c', '#150921'], water: ['#2c1239', '#0a0512'], strip: '#160a20', iris: ['#5a2350', '#1c0a26'], deep: '#0c0512', panel: '#170a22' },
+  royal:   { sky: ['#1d3a7a', '#142a5e', '#0b1838', '#060d22'], clouds: ['70,110,200', '40,80,170', '120,90,200', '220,170,90', '60,130,200'], glow: '255,200,120',
+             hill: '#0f1f48', spire: '#14285a', land: ['#08122c', '#0a1634', '#071027'], water: ['#10224d', '#040a18'], strip: '#06102a', iris: ['#1d3a7a', '#081430'], deep: '#030814', panel: '#07122c' },
+};
+let PAL = PALS.indigo;
+
+// ---------- small helpers ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, p) => a + (b - a) * p;
+const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const easeOut = x => 1 - Math.pow(1 - clamp(x), 3);
+const easeBack = x => { x = clamp(x); const c = 1.6; return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2); };
+const win = (t, a, d) => clamp((t - a) / d);          // 0..1 over [a, a+d]
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const bare = s => s.replace(/[.,:;?!"'“”‘’]/g, '').toLowerCase();
+// the spoken words that start things on screen, per language
+const KWS = { kn: { jyoti: 'ಜ್ಯೋತಿ', isha: 'ಈಶಾ', two: 'ಎರಡು', six: 'ಆರು', born: 'ಹುಟ್ಟಿದ', planets: 'ಗ್ರಹಗಳು', you: 'ನಿಮ್ಮ', influence: 'ಪ್ರಭಾವ', cosmic: 'ಕಾಸ್ಮಿಕ್' },
+  en: { jyoti: 'Jyoti', isha: 'Isha', two: 'two', six: 'six', born: 'birth', planets: 'planets', you: 'interprets', influence: 'influence', cosmic: 'cosmic' } };
+let LANG = 'kn', K = KWS.kn;
+function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
+
+// glow layer: art is drawn again at half size, blurred twice and added on top
+const G = mk(540, 960), g = G.getContext('2d'), B = mk(540, 960), b = B.getContext('2d');
+function glowFlush(strength = 1) {
+  b.clearRect(0, 0, 540, 960);
+  b.filter = 'blur(4px)'; b.globalAlpha = 0.9; b.drawImage(G, 0, 0);
+  b.filter = 'blur(14px)'; b.globalAlpha = 0.85; b.drawImage(G, 0, 0);
+  b.filter = 'none'; b.globalAlpha = 1;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = strength; ctx.drawImage(B, 0, 0, W, H); ctx.restore();
+  g.clearRect(0, 0, 540, 960);
+}
+// draw the same art on the main canvas and on the glow layer
+function both(fn) { fn(ctx, false); g.save(); g.scale(0.5, 0.5); fn(g, true); g.restore(); }
+
+// ---------- timing ----------
+function wordAt(line, word, nth = 0) {
+  const want = bare(word); let k = 0;
+  for (const s of D.timing.sentences) if (s.line === line)
+    for (const w of s.words) if (bare(w.w) === want) { if (k++ === nth) return w.start; }
+  return null;
+}
+function lineStart(line) { const s = D.timing.sentences.find(s => s.line === line); return s ? s.start : 0; }
+function lineEnd(line) { let e = 0; for (const s of D.timing.sentences) if (s.line === line) e = Math.max(e, s.end); return e; }
+
+// ---------- static pictures made once ----------
+let BG = null, VIG = null, DITHER = null, STARS = [], MOTES = [], NEB = [];
+function makeStatic() {
+  const r = rng(7);
+  BG = mk(1240, 2200); const bc = BG.getContext('2d');
+  let gr = bc.createRadialGradient(620, 980, 40, 620, 980, 1500);
+  gr.addColorStop(0, PAL.sky[0]); gr.addColorStop(0.35, PAL.sky[1]); gr.addColorStop(0.75, PAL.sky[2]); gr.addColorStop(1, PAL.sky[3]);
+  bc.fillStyle = gr; bc.fillRect(0, 0, 1240, 2200);
+  const cols = PAL.clouds.map(c => `rgba(${c},`);
+  for (let i = 0; i < 9; i++) {           // big soft clouds: no fine detail, so the video coder keeps them clean
+    const x = 120 + r() * 1000, y = 200 + r() * 1800, rad = 380 + r() * 520, c = cols[i % cols.length], a = 0.10 + r() * 0.10;
+    const n = bc.createRadialGradient(x, y, 0, x, y, rad);
+    n.addColorStop(0, c + a + ')'); n.addColorStop(0.55, c + (a * 0.45) + ')'); n.addColorStop(1, c + '0)');
+    bc.globalCompositeOperation = 'screen'; bc.fillStyle = n; bc.fillRect(0, 0, 1240, 2200);
+  }
+  if (PAL.glow) {   // warm light low in the sky, behind the temple
+    const hg = bc.createRadialGradient(620, 1700, 40, 620, 1700, 900);
+    hg.addColorStop(0, `rgba(${PAL.glow},0.42)`); hg.addColorStop(0.5, `rgba(${PAL.glow},0.12)`); hg.addColorStop(1, `rgba(${PAL.glow},0)`);
+    bc.globalCompositeOperation = 'screen'; bc.fillStyle = hg; bc.fillRect(0, 0, 1240, 2200);
+  }
+  bc.globalCompositeOperation = 'source-over';
+  for (let i = 0; i < 150; i++) STARS.push({ x: r() * 1240 - 80, y: r() * 2200 - 140, r: 1.3 + Math.pow(r(), 2.2) * 2.6,
+    ph: r() * 6.28, sp: 0.6 + r() * 1.6, d: 0.4 + r() * 0.6, hero: i < 7 });
+  for (let i = 0; i < 38; i++) MOTES.push({ x: r() * W, y: r() * H, r: 1.6 + r() * 2.4, sp: 18 + r() * 34, ph: r() * 6.28, dx: (r() - 0.5) * 16 });
+  VIG = mk(W, H); const vc = VIG.getContext('2d');
+  gr = vc.createRadialGradient(CX, 860, 380, CX, 900, 1250);
+  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(2,1,10,0.38)'); vc.fillStyle = gr; vc.fillRect(0, 0, W, H);
+  DITHER = mk(256, 256); const dc = DITHER.getContext('2d'); const id = dc.createImageData(256, 256);
+  for (let i = 0; i < id.data.length; i += 4) { const v = 128 + (r() - 0.5) * 34; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; }
+  dc.putImageData(id, 0, 0);
+}
+
+// ---------- the sky behind every scene ----------
+function sky(t, cam) {
+  ctx.save();
+  ctx.translate(CX + cam.x * 0.35, 960 + cam.y * 0.35); ctx.rotate(cam.rot * 0.5); ctx.scale(cam.z, cam.z);
+  ctx.drawImage(BG, -620, -1100); ctx.restore();
+}
+function stars(t, cam, warp) {
+  const cx = CX, cy = 800;
+  for (const s of STARS) {
+    let x = s.x + cam.x * s.d, y = s.y + cam.y * s.d;
+    if (cam.rot) { const dx = x - CX, dy = y - 780, c = Math.cos(cam.rot * s.d), si = Math.sin(cam.rot * s.d); x = CX + dx * c - dy * si; y = 780 + dx * si + dy * c; }
+    let a = 0.55 + 0.45 * Math.sin(t * s.sp + s.ph);
+    if (warp > 0) {   // the opening: stars rush towards us
+      const k = 1 + warp * 0.9, px = cx + (x - cx) * k, py = cy + (y - cy) * k, len = warp * 0.55;
+      ctx.strokeStyle = `rgba(255,236,200,${0.85 * a})`; ctx.lineWidth = s.r * 1.4; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - (px - cx) * len, py - (py - cy) * len); ctx.stroke();
+      continue;
+    }
+    ctx.fillStyle = `rgba(255,244,220,${0.35 + 0.6 * a})`;
+    ctx.beginPath(); ctx.arc(x, y, s.r, 0, 6.283); ctx.fill();
+    if (s.hero) {
+      const L = 16 + 10 * a; ctx.strokeStyle = `rgba(255,236,190,${0.5 * a})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x - L, y); ctx.lineTo(x + L, y); ctx.moveTo(x, y - L); ctx.lineTo(x, y + L); ctx.stroke();
+    }
+  }
+}
+// the series mark: a slowly turning kolam ring of dots and petals
+function kolam(c, t, x, y, R, a) {
+  if (a <= 0) return;
+  c.save(); c.translate(x, y); c.rotate(t * 0.035); c.globalAlpha = a;
+  c.fillStyle = GOLD; c.strokeStyle = GOLD; c.lineWidth = 3;
+  for (const [rr, n, dr] of [[R, 48, 4.2], [R * 0.86, 36, 3.4], [R * 0.56, 24, 3.2]])
+    for (let i = 0; i < n; i++) { const an = i / n * 6.2832; c.beginPath(); c.arc(Math.cos(an) * rr, Math.sin(an) * rr, dr, 0, 6.283); c.fill(); }
+  for (let i = 0; i < 8; i++) {          // eight petals between the rings
+    c.save(); c.rotate(i / 8 * 6.2832); c.beginPath();
+    c.moveTo(0, -R * 0.58); c.quadraticCurveTo(R * 0.16, -R * 0.71, 0, -R * 0.84); c.quadraticCurveTo(-R * 0.16, -R * 0.71, 0, -R * 0.58);
+    c.stroke(); c.restore();
+  }
+  c.restore();
+}
+function motes(c, t, a) {
+  c.fillStyle = GOLD_HI;
+  for (const m of MOTES) {
+    const y = ((m.y - t * m.sp) % (H + 40) + H + 40) % (H + 40) - 20, x = m.x + Math.sin(t * 0.7 + m.ph) * m.dx;
+    c.globalAlpha = a * (0.35 + 0.35 * Math.sin(t * 2.1 + m.ph)); c.beginPath(); c.arc(x, y, m.r, 0, 6.283); c.fill();
+  }
+  c.globalAlpha = 1;
+}
+
+// ---------- the stage: a temple tank at night, the same in every scene ----------
+// Fills the whole 9:16 frame: light rays from above, a swaying thoranam at the top, a gold border, and below the
+// words a gopuram, two shrines and palms over still water with a rippling reflection, floating lamps and lotuses.
+// No words or symbols in it. Instagram's own buttons cover the bottom, so only decoration lives there.
+const HZ = 1548;   // water line
+let FAR = null, LAND = null, REFL = null, SHIM = [], FLOAT = [], LOTUS = [];
+function spire(c, x, base, w, h) {
+  c.beginPath(); c.moveTo(x - w / 2, base); c.lineTo(x - w / 2, base - h * 0.35);
+  c.quadraticCurveTo(x - w * 0.46, base - h * 0.82, x, base - h); c.quadraticCurveTo(x + w * 0.46, base - h * 0.82, x + w / 2, base - h * 0.35);
+  c.lineTo(x + w / 2, base); c.closePath();
+}
+function palm(c, x, base, h, lean) {
+  c.save(); c.fillStyle = '#07061a'; c.strokeStyle = '#07061a'; c.lineCap = 'round';
+  const tx = x + lean, ty = base - h;
+  c.lineWidth = 16; c.beginPath(); c.moveTo(x, base); c.quadraticCurveTo(x + lean * 0.2, base - h * 0.5, tx, ty); c.stroke();
+  for (let i = 0; i < 9; i++) {
+    const an = -Math.PI / 2 + (i - 4) * 0.42 + (i > 4 ? 0.35 : -0.35), L = 120 + (i % 3) * 22;
+    const ex = tx + Math.cos(an) * L, ey = ty + Math.sin(an) * L * 0.75 + 40;
+    c.beginPath(); c.moveTo(tx, ty); c.quadraticCurveTo(tx + Math.cos(an) * L * 0.5, ty + Math.sin(an) * L * 0.5 - 30, ex, ey);
+    c.quadraticCurveTo(tx + Math.cos(an) * L * 0.45, ty + Math.sin(an) * L * 0.45 - 8, tx, ty); c.fill();
+  }
+  c.restore();
+}
+function makeStage() {
+  const r = rng(11);
+  FAR = mk(1300, 460); const f = FAR.getContext('2d');      // distant hills and shrines; its foot lands on the water line
+  f.fillStyle = PAL.hill; f.beginPath(); f.moveTo(0, 460);
+  for (let x = 0; x <= 1300; x += 20) f.lineTo(x, 360 - 46 * Math.sin(x / 170) - 24 * Math.sin(x / 61 + 1));
+  f.lineTo(1300, 460); f.closePath(); f.fill();
+  for (let i = 0; i < 9; i++) { const x = 70 + i * 145 + r() * 40, h = 90 + r() * 110, w = 38 + r() * 26;
+    f.fillStyle = PAL.spire; spire(f, x, 400, w, h); f.fill();
+    f.fillStyle = 'rgba(255,214,140,0.95)'; f.beginPath(); f.arc(x, 400 - h - 7, 4, 0, 6.283); f.fill(); }
+  LAND = mk(1080, 520); const g2 = LAND.getContext('2d'); const Y0 = HZ - 520;   // local y = global y - 1028
+  const L = y => y - Y0;
+  palm(g2, 46, L(HZ), 330, 40); palm(g2, 1036, L(HZ), 300, -46); palm(g2, 140, L(HZ), 230, -30);
+  for (const [x, w] of [[205, 240], [875, 240]]) {             // two shrines with pillars
+    g2.fillStyle = PAL.land[2]; g2.fillRect(x - w / 2, L(HZ - 120), w, 120);
+    g2.beginPath(); g2.moveTo(x - w / 2 - 14, L(HZ - 120)); g2.lineTo(x, L(HZ - 205)); g2.lineTo(x + w / 2 + 14, L(HZ - 120)); g2.closePath(); g2.fill();
+    g2.strokeStyle = 'rgba(246,200,95,0.55)'; g2.lineWidth = 3;
+    g2.beginPath(); g2.moveTo(x - w / 2 - 14, L(HZ - 120)); g2.lineTo(x, L(HZ - 205)); g2.lineTo(x + w / 2 + 14, L(HZ - 120)); g2.closePath(); g2.stroke();
+    for (let k = 0; k < 5; k++) { const px = x - w / 2 + 18 + k * (w - 36) / 4; g2.beginPath(); g2.moveTo(px, L(HZ - 118)); g2.lineTo(px, L(HZ)); g2.stroke(); }
+    g2.fillStyle = PAL.land[2]; spire(g2, x, L(HZ - 200), 46, 70); g2.fill(); g2.stroke();
+  }
+  const tiers = 7, top = 1190, w0 = 420, w1 = 130;          // the gopuram
+  for (let i = 0; i < tiers; i++) {
+    const y0 = lerp(HZ, top, i / tiers), y1 = lerp(HZ, top, (i + 1) / tiers), a0 = lerp(w0, w1, i / tiers), a1 = lerp(w0, w1, (i + 1) / tiers) + 18;
+    g2.fillStyle = i % 2 ? PAL.land[1] : PAL.land[0]; g2.beginPath();
+    g2.moveTo(CX - a0 / 2, L(y0)); g2.lineTo(CX - a1 / 2, L(y1)); g2.lineTo(CX + a1 / 2, L(y1)); g2.lineTo(CX + a0 / 2, L(y0)); g2.closePath(); g2.fill();
+    g2.strokeStyle = 'rgba(246,200,95,0.6)'; g2.lineWidth = 3; g2.beginPath(); g2.moveTo(CX - a1 / 2, L(y1)); g2.lineTo(CX + a1 / 2, L(y1)); g2.stroke();
+    g2.strokeStyle = 'rgba(246,200,95,0.3)'; g2.beginPath(); g2.moveTo(CX - a0 / 2, L(y0)); g2.lineTo(CX - a1 / 2, L(y1)); g2.moveTo(CX + a0 / 2, L(y0)); g2.lineTo(CX + a1 / 2, L(y1)); g2.stroke();
+  }
+  g2.fillStyle = PAL.land[0]; g2.beginPath(); g2.ellipse(CX, L(top - 20), 44, 26, 0, Math.PI, 0); g2.fill();
+  g2.strokeStyle = 'rgba(246,200,95,0.75)'; g2.lineWidth = 3; g2.stroke();
+  g2.fillStyle = PAL.land[1]; g2.beginPath(); g2.roundRect(CX - 40, L(HZ - 92), 80, 92, [40, 40, 0, 0]); g2.fill();   // the doorway
+  g2.fillStyle = PAL.deep; g2.fillRect(0, L(HZ - 26), 1080, 26);                                              // ghat steps
+  g2.strokeStyle = 'rgba(246,200,95,0.5)'; g2.lineWidth = 3;
+  for (const yy of [HZ - 26, HZ - 13]) { g2.beginPath(); g2.moveTo(0, L(yy)); g2.lineTo(1080, L(yy)); g2.stroke(); }
+  REFL = mk(1080, 372); const rc = REFL.getContext('2d');                                                     // mirror image for the water
+  rc.translate(0, 372); rc.scale(1, -1); rc.drawImage(FAR, -110, HZ - 460 - (HZ - 372)); rc.drawImage(LAND, 0, Y0 - (HZ - 372));
+  for (let i = 0; i < 46; i++) SHIM.push({ x: r() * 1080, y: HZ + 20 + Math.pow(r(), 0.8) * 350, w: 18 + r() * 60, ph: r() * 6.28, sp: 0.5 + r() * 1.2 });
+  for (let i = 0; i < 4; i++) FLOAT.push({ x: r() * 1100, y: 1640 + i * 62 + r() * 20, v: (i % 2 ? -1 : 1) * (9 + r() * 8), ph: r() * 6.28 });
+  LOTUS.push({ x: 150, y: 1792, s: 1.0, ph: 0 }, { x: 905, y: 1735, s: 0.85, ph: 2 }, { x: 640, y: 1868, s: 1.1, ph: 4 });
+}
+function rays(t, a) {   // soft light falling from above the frame
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(CX, -160); ctx.rotate(0.08 * Math.sin(t * 0.13));
+  for (let i = 0; i < 9; i++) {
+    const an = Math.PI / 2 + (i - 4) * 0.13, w = 0.035 + 0.02 * (i % 3), al = a * (0.045 + 0.03 * Math.sin(t * 0.6 + i * 1.7));
+    const gr = ctx.createRadialGradient(0, 0, 100, 0, 0, 1700); gr.addColorStop(0, `rgba(255,214,140,${al})`); gr.addColorStop(1, 'rgba(255,214,140,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 1700, an - w, an + w); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+function lotus(c, t, o) {
+  const y = o.y + 3 * Math.sin(t * 0.9 + o.ph);
+  c.save(); c.translate(o.x, y); c.scale(o.s, o.s);
+  c.fillStyle = '#0f2a24'; c.strokeStyle = 'rgba(246,200,95,0.6)'; c.lineWidth = 3;
+  c.beginPath(); c.ellipse(-70, 26, 70, 18, 0, 0, 6.283); c.fill(); c.stroke();
+  c.beginPath(); c.ellipse(64, 30, 54, 14, 0, 0, 6.283); c.fill(); c.stroke();
+  for (const [an, len, wd] of [[-1.05, 62, 24], [1.05, 62, 24], [-0.55, 74, 26], [0.55, 74, 26], [0, 82, 28]]) {
+    c.save(); c.rotate(an * 0.8); const gr = c.createLinearGradient(0, 0, 0, -len);
+    gr.addColorStop(0, '#d0607e'); gr.addColorStop(1, '#ffd6dc'); c.fillStyle = gr;
+    c.beginPath(); c.moveTo(0, 6); c.quadraticCurveTo(wd, -len * 0.45, 0, -len); c.quadraticCurveTo(-wd, -len * 0.45, 0, 6); c.fill();
+    c.strokeStyle = 'rgba(255,226,150,0.9)'; c.stroke(); c.restore();
+  }
+  c.restore();
+}
+function stageBack(t, cam) {   // hills, temple and water, behind the scene's art
+  ctx.drawImage(FAR, -110 + cam.x * 0.12 + 18 * Math.sin(t * 0.07), HZ - 460 + 20);
+  ctx.drawImage(LAND, 0, HZ - 520);
+  const wg = ctx.createLinearGradient(0, HZ, 0, H); wg.addColorStop(0, PAL.water[0]); wg.addColorStop(1, PAL.water[1]);
+  ctx.fillStyle = wg; ctx.fillRect(0, HZ, W, H - HZ);
+  for (let k = 0; k < 93; k++) {   // the mirror image, shaken by small waves
+    const dx = Math.sin(t * 1.5 + k * 0.33) * (1.5 + k * 0.09);
+    ctx.globalAlpha = 0.5 * (1 - k / 110); ctx.drawImage(REFL, 0, k * 4, 1080, 4, dx, HZ + k * 4, 1080, 4);
+  }
+  ctx.globalAlpha = 1;
+}
+function stageLights(c, t, glow) {   // glowing parts of the stage (drawn on both the frame and the glow layer)
+  light(c, CX, 1190 - 50, 9, 0.9 + 0.1 * Math.sin(t * 3));
+  for (const [x, y] of [[205, HZ - 213], [875, HZ - 213]]) light(c, x, y - 70, 5, 0.8);
+  light(c, CX, HZ - 50, 12, 0.55 + 0.1 * Math.sin(t * 5.3));
+  c.save(); c.lineCap = 'round';
+  for (const m of SHIM) {
+    const a = 0.25 + 0.25 * Math.sin(t * m.sp * 2 + m.ph); if (a < 0.05) continue;
+    const x = m.x + 14 * Math.sin(t * 0.4 + m.ph);
+    c.strokeStyle = `rgba(255,220,150,${a})`; c.lineWidth = 3; c.beginPath(); c.moveTo(x - m.w / 2, m.y); c.lineTo(x + m.w / 2, m.y); c.stroke();
+  }
+  c.restore();
+  for (const [i, o] of FLOAT.entries()) {
+    const x = ((o.x + t * o.v) % 1240 + 1240) % 1240 - 80, y = o.y + 3 * Math.sin(t * 1.1 + o.ph);
+    c.save(); c.globalAlpha = 0.5; c.fillStyle = 'rgba(255,200,110,0.35)'; c.beginPath(); c.ellipse(x + 20, y + 26, 40, 7, 0, 0, 6.283); c.fill(); c.restore();
+    if (glow) { light(c, x + 25, y - 22, 9, 0.8); continue; }
+    c.save(); c.translate(x, y); c.scale(0.5, 0.5); diya(c, t, 0, 0, 1, i + 3); c.restore();
+  }
+  if (!glow) for (const o of LOTUS) lotus(c, t, o);
+}
+function thoranam(t) {   // a garland of mango leaves and marigolds across the top
+  ctx.save(); const sag = y => 34 + 62 * (1 - Math.pow((y - CX) / 560, 2));
+  ctx.strokeStyle = 'rgba(246,200,95,0.85)'; ctx.lineWidth = 4; ctx.beginPath();
+  for (let x = -20; x <= 1100; x += 20) { const y = sag(x); x === -20 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke();
+  for (let i = 0; i < 19; i++) {
+    const x = -10 + i * 61, y = sag(x), sw = 0.09 * Math.sin(t * 1.3 + i * 0.7);
+    if (i % 2 === 0) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(sw);
+      const gr = ctx.createLinearGradient(0, 0, 0, 86); gr.addColorStop(0, '#4c8f45'); gr.addColorStop(1, '#1f5226');
+      ctx.fillStyle = gr; ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(22, 34, 0, 88); ctx.quadraticCurveTo(-22, 34, 0, 0); ctx.fill();
+      ctx.strokeStyle = 'rgba(246,200,95,0.8)'; ctx.lineWidth = 3; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, 80); ctx.stroke(); ctx.restore();
+    } else {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(sw * 1.4);
+      for (let j = 0; j < 2; j++) { const yy = 14 + j * 22, gr = ctx.createRadialGradient(-3, yy - 3, 2, 0, yy, 13);
+        gr.addColorStop(0, '#ffd166'); gr.addColorStop(1, '#e07a12'); ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, yy, 12, 0, 6.283); ctx.fill(); }
+      ctx.fillStyle = GOLD; ctx.beginPath(); ctx.arc(0, 64, 6, 0, 6.283); ctx.fill(); ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+function border(c, t, glow) {   // a gold frame with lotus corners; a light runs round it
+  c.save(); c.lineJoin = 'round';
+  if (!glow) {
+    c.strokeStyle = 'rgba(246,200,95,0.55)'; c.lineWidth = 4; c.beginPath(); c.roundRect(16, 16, W - 32, H - 32, 26); c.stroke();
+    c.strokeStyle = 'rgba(246,200,95,0.25)'; c.lineWidth = 3; c.beginPath(); c.roundRect(28, 28, W - 56, H - 56, 20); c.stroke();
+    for (const [x, y, an] of [[16, 16, 0], [W - 16, 16, 1], [W - 16, H - 16, 2], [16, H - 16, 3]]) {
+      c.save(); c.translate(x, y); c.rotate(an * Math.PI / 2); c.fillStyle = GOLD; c.strokeStyle = GOLD; c.lineWidth = 3;
+      for (const a2 of [0.25, 0.785, 1.32]) { c.save(); c.rotate(a2); c.beginPath(); c.moveTo(6, 0); c.quadraticCurveTo(24, -10, 46, 0); c.quadraticCurveTo(24, 10, 6, 0); c.stroke(); c.restore(); }
+      c.beginPath(); c.arc(0, 0, 8, 0, 6.283); c.fill(); c.restore();
+    }
+  }
+  const per = 2 * (W - 32 + H - 32);
+  c.strokeStyle = 'rgba(255,236,190,0.9)'; c.lineWidth = 5; c.setLineDash([180, per]); c.lineDashOffset = -((t * 260) % per);
+  c.beginPath(); c.roundRect(16, 16, W - 32, H - 32, 26); c.stroke(); c.setLineDash([]);
+  c.restore();
+}
+
+// ---------- drawn things ----------
+function quadPts(x0, y0, cx, cy, x1, y1, n = 48) {
+  const p = []; for (let i = 0; i <= n; i++) { const s = i / n, u = 1 - s; p.push([u * u * x0 + 2 * u * s * cx + s * s * x1, u * u * y0 + 2 * u * s * cy + s * s * y1]); } return p;
+}
+function polyPart(c, pts, frac) {
+  const n = Math.max(1, Math.floor((pts.length - 1) * clamp(frac))); c.beginPath(); c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i <= n; i++) c.lineTo(pts[i][0], pts[i][1]); c.stroke();
+}
+function light(c, x, y, r, a, hot = 1) {
+  if (a <= 0) return;
+  const gr = c.createRadialGradient(x, y, 0, x, y, r * 3.2);
+  gr.addColorStop(0, `rgba(255,255,245,${a})`); gr.addColorStop(0.22, `rgba(255,226,150,${a * 0.95 * hot})`);
+  gr.addColorStop(0.55, `rgba(246,180,70,${a * 0.35 * hot})`); gr.addColorStop(1, 'rgba(246,180,70,0)');
+  c.fillStyle = gr; c.beginPath(); c.arc(x, y, r * 3.2, 0, 6.283); c.fill();
+}
+// one great eye; open 0..1, draw 0..1 (lines drawn in), spin = turn of the nine lights
+function eye(c, t, o) {
+  const { x, y, w, a = 1 } = o, open = o.open ?? 1, draw = o.draw ?? 1, h = w * 0.27 * open;
+  if (a <= 0) return;
+  c.save(); c.globalAlpha = a; c.lineCap = 'round'; c.lineJoin = 'round';
+  const up = quadPts(x - w / 2, y, x, y - h * 2, x + w / 2, y), lo = quadPts(x - w / 2, y, x, y + h * 2, x + w / 2, y);
+  // halo of dots
+  c.fillStyle = GOLD; const HR = w * 0.62;
+  for (let i = 0; i < 40; i++) { if (i / 40 > draw) break; const an = i / 40 * 6.283 - 1.571 + t * 0.05;
+    c.globalAlpha = a * 0.55; c.beginPath(); c.arc(x + Math.cos(an) * HR, y + Math.sin(an) * HR * 0.62, 3.2, 0, 6.283); c.fill(); }
+  c.globalAlpha = a;
+  // rays above the upper lid
+  if (o.rays) for (let i = 0; i < 9; i++) {
+    const an = -Math.PI / 2 + (i - 4) * 0.2, r0 = h * 1.15 + 22, r1 = r0 + 26 + 10 * Math.sin(t * 2 + i);
+    c.strokeStyle = GOLD; c.lineWidth = 4; c.globalAlpha = a * o.rays;
+    c.beginPath(); c.moveTo(x + Math.cos(an) * r0, y - h * 0.15 + Math.sin(an) * r0); c.lineTo(x + Math.cos(an) * r1, y - h * 0.15 + Math.sin(an) * r1); c.stroke();
+  }
+  c.globalAlpha = a;
+  // iris inside the lids
+  if (open > 0.05) {
+    c.save(); c.beginPath(); up.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); for (let i = lo.length - 1; i >= 0; i--) c.lineTo(lo[i][0], lo[i][1]); c.clip();
+    const r = w * 0.2;
+    const ir = c.createRadialGradient(x, y, 0, x, y, r * 1.1); ir.addColorStop(0, PAL.iris[0]); ir.addColorStop(1, PAL.iris[1]);
+    c.fillStyle = ir; c.beginPath(); c.arc(x, y, r, 0, 6.283); c.fill();
+    c.strokeStyle = GOLD; c.lineWidth = 5; c.beginPath(); c.arc(x, y, r, 0, 6.283); c.stroke();
+    const spin = o.spin ?? t * 0.5;
+    for (let i = 0; i < 9; i++) { const an = spin + i / 9 * 6.283; light(c, x + Math.cos(an) * r * 0.68, y + Math.sin(an) * r * 0.68, 5.5, 0.95); }
+    if (o.chart) { c.save(); c.beginPath(); c.arc(x, y, r * 0.42, 0, 6.283); c.clip(); chartLines(c, x, y, r * 0.8, 1, 2.5, 0.9); c.restore(); }
+    else { c.fillStyle = PAL.deep; c.beginPath(); c.arc(x, y, r * 0.34, 0, 6.283); c.fill();
+      c.strokeStyle = GOLD; c.lineWidth = 3; c.beginPath(); c.arc(x, y, r * 0.34, 0, 6.283); c.stroke(); }
+    if (o.pupil) light(c, x, y, 16 * o.pupil, o.pupil);
+    c.restore();
+  }
+  c.strokeStyle = GOLD; c.lineWidth = 6;
+  polyPart(c, up, draw); polyPart(c, lo, draw);
+  c.restore();
+}
+function diya(c, t, x, y, lit, i) {
+  c.save();
+  const bowl = c.createLinearGradient(0, y - 10, 0, y + 44); bowl.addColorStop(0, '#8a5a24'); bowl.addColorStop(1, '#2a160a');
+  c.fillStyle = bowl; c.beginPath(); c.moveTo(x - 64, y); c.quadraticCurveTo(x - 50, y + 46, x, y + 46); c.quadraticCurveTo(x + 50, y + 46, x + 64, y);
+  c.lineTo(x + 78, y - 10); c.lineTo(x + 56, y - 6); c.closePath(); c.fill();
+  c.strokeStyle = GOLD; c.lineWidth = 4; c.stroke();
+  c.beginPath(); c.ellipse(x, y - 2, 64, 11, 0, 0, 6.283); c.stroke();
+  if (lit > 0) {
+    const fx = x + 50, fy = y - 14, fh = (52 + 7 * Math.sin(t * 13 + i * 2.1) + 4 * Math.sin(t * 23 + i)) * lit, fw = 17 * lit, sw = 3 * Math.sin(t * 9 + i);
+    light(c, fx, fy - fh * 0.45, 22 * lit, 0.55 * lit);
+    const fl = c.createRadialGradient(fx, fy - fh * 0.3, 2, fx, fy - fh * 0.4, fh * 0.75);
+    fl.addColorStop(0, 'rgba(255,255,240,1)'); fl.addColorStop(0.35, 'rgba(255,214,110,1)'); fl.addColorStop(0.8, 'rgba(255,128,40,0.9)'); fl.addColorStop(1, 'rgba(255,90,20,0)');
+    c.fillStyle = fl; c.beginPath(); c.moveTo(fx + sw, fy - fh);
+    c.bezierCurveTo(fx + fw, fy - fh * 0.45, fx + fw * 0.8, fy, fx, fy); c.bezierCurveTo(fx - fw * 0.8, fy, fx - fw, fy - fh * 0.45, fx + sw, fy - fh); c.fill();
+  }
+  c.restore();
+}
+function torana(c, t, a, shift, draw) {   // a temple arch over the lamps, drawn in from both feet
+  c.save(); c.globalAlpha = a; c.lineCap = 'round'; const x0 = CX + shift * 0.4, y0 = 905;
+  for (const [rx, ry, lw, al] of [[455, 365, 5, 0.9], [425, 338, 3, 0.5]]) {
+    c.strokeStyle = `rgba(246,200,95,${al})`; c.lineWidth = lw; const half = Math.PI / 2 * clamp(draw);
+    c.beginPath(); c.ellipse(x0, y0, rx, ry, 0, Math.PI, Math.PI + half); c.stroke();
+    c.beginPath(); c.ellipse(x0, y0, rx, ry, 0, 2 * Math.PI - half, 2 * Math.PI); c.stroke();
+  }
+  c.fillStyle = GOLD; c.strokeStyle = 'rgba(246,200,95,0.7)'; c.lineWidth = 2.5;
+  for (let i = 1; i < 12; i++) { const an = Math.PI + i / 12 * Math.PI; if (Math.abs(i / 12 - 0.5) > 0.5 * clamp(draw)) continue;
+    const x = x0 + Math.cos(an) * 440, y = y0 + Math.sin(an) * 352, L = 34 + 6 * Math.sin(t * 1.3 + i);
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + L); c.stroke(); c.beginPath(); c.arc(x, y + L + 6, 6.5, 0, 6.283); c.fill(); }
+  c.restore();
+}
+const RINGS = [{ r: 120, n: 40, sp: 0.34, L: [0.1, 0.62] }, { r: 182, n: 56, sp: -0.23, L: [0.32, 0.86] },
+  { r: 244, n: 70, sp: 0.16, L: [0.06, 0.52] }, { r: 306, n: 84, sp: -0.11, L: [0.72, 0.21] }, { r: 368, n: 100, sp: 0.075, L: [0.42] }];
+const RC = { x: 540, y: 790 };
+function ringLights(tau) {   // the nine lights on the turning rings
+  const out = []; for (const R of RINGS) for (const l of R.L) { const an = l * 6.283 + R.sp * tau; out.push([RC.x + Math.cos(an) * R.r, RC.y + Math.sin(an) * R.r]); } return out;
+}
+function rings(c, tau, a, bright) {
+  c.save(); c.globalAlpha = a; c.lineWidth = 3;
+  for (const R of RINGS) {
+    c.strokeStyle = 'rgba(246,200,95,0.45)'; c.beginPath(); c.arc(RC.x, RC.y, R.r, 0, 6.283); c.stroke();
+    c.fillStyle = 'rgba(255,226,150,0.75)';
+    for (let i = 0; i < R.n; i++) { const an = i / R.n * 6.283 + R.sp * tau; const big = i % 5 === 0;
+      c.beginPath(); c.arc(RC.x + Math.cos(an) * R.r, RC.y + Math.sin(an) * R.r, big ? 4 : 2.4, 0, 6.283); c.fill(); }
+  }
+  light(c, RC.x, RC.y, 10, 0.9);
+  const L = ringLights(tau); L.forEach(([x, y], i) => light(c, x, y, 8 + 3 * (bright ? bright[i] : 0), 0.95));
+  c.restore();
+}
+function gopuram(c, a) {
+  c.save(); c.globalAlpha = a;
+  const tiers = 7, base = 1920, top = 1300, w0 = 640, w1 = 150;
+  for (let i = 0; i < tiers; i++) {
+    const y0 = lerp(base, top, i / tiers), y1 = lerp(base, top, (i + 1) / tiers), ww0 = lerp(w0, w1, i / tiers), ww1 = lerp(w0, w1, (i + 1) / tiers) + 16;
+    c.fillStyle = '#060518'; c.beginPath(); c.moveTo(CX - ww0 / 2, y0); c.lineTo(CX - ww1 / 2, y1); c.lineTo(CX + ww1 / 2, y1); c.lineTo(CX + ww0 / 2, y0); c.closePath(); c.fill();
+    c.strokeStyle = 'rgba(246,200,95,0.5)'; c.lineWidth = 3; c.beginPath(); c.moveTo(CX - ww1 / 2, y1); c.lineTo(CX + ww1 / 2, y1); c.stroke();
+  }
+  c.fillStyle = '#060518'; c.beginPath(); c.ellipse(CX, top - 22, 30, 26, 0, 0, 6.283); c.fill();
+  c.strokeStyle = 'rgba(246,200,95,0.7)'; c.stroke();
+  c.beginPath(); c.moveTo(CX, top - 48); c.lineTo(CX, top - 86); c.stroke();
+  c.restore();
+}
+function figure(c, x, y, a) {   // a small seated person, drawn as a soft silhouette
+  c.save(); c.globalAlpha = a; c.fillStyle = PAL.deep; c.strokeStyle = GOLD; c.lineWidth = 3;
+  c.beginPath(); c.arc(x, y - 58, 17, 0, 6.283); c.fill(); c.stroke();
+  c.beginPath(); c.moveTo(x - 30, y - 34); c.quadraticCurveTo(x, y - 44, x + 30, y - 34); c.lineTo(x + 40, y + 2);
+  c.quadraticCurveTo(x + 66, y + 10, x + 54, y + 22); c.lineTo(x - 54, y + 22); c.quadraticCurveTo(x - 66, y + 10, x - 40, y + 2); c.closePath(); c.fill(); c.stroke();
+  c.restore();
+}
+// the South Indian chart: twelve boxes round the edge, the middle left open
+const CH = { x: 540, y: 785, s: 540 };
+function chartSegs(x, y, s) {
+  const x0 = x - s / 2, y0 = y - s / 2, k = s / 4;
+  return [[x0, y0, x0 + s, y0], [x0 + s, y0, x0 + s, y0 + s], [x0 + s, y0 + s, x0, y0 + s], [x0, y0 + s, x0, y0],
+    [x0, y0 + k, x0 + s, y0 + k], [x0, y0 + 3 * k, x0 + s, y0 + 3 * k], [x0 + k, y0, x0 + k, y0 + s], [x0 + 3 * k, y0, x0 + 3 * k, y0 + s],
+    [x0 + 2 * k, y0, x0 + 2 * k, y0 + k], [x0 + 2 * k, y0 + 3 * k, x0 + 2 * k, y0 + s], [x0, y0 + 2 * k, x0 + k, y0 + 2 * k], [x0 + 3 * k, y0 + 2 * k, x0 + s, y0 + 2 * k]];
+}
+function chartLines(c, x, y, s, frac, lw, a) {
+  const segs = chartSegs(x, y, s), n = segs.length;
+  c.save(); c.globalAlpha = a; c.strokeStyle = GOLD; c.lineWidth = lw; c.lineCap = 'round';
+  segs.forEach((sg, i) => { const p = clamp(frac * n - i); if (p <= 0) return;
+    c.beginPath(); c.moveTo(sg[0], sg[1]); c.lineTo(lerp(sg[0], sg[2], p), lerp(sg[1], sg[3], p)); c.stroke(); });
+  c.restore();
+}
+const BOXES = [[0, 0], [1, 0], [2, 0], [3, 0], [3, 1], [3, 2], [3, 3], [2, 3], [1, 3], [0, 3], [0, 2], [0, 1]];   // clockwise
+const LIGHT_BOX = [[0, 0.3, 0.35], [2, 0.5, 0.5], [3, 0.35, 0.6], [4, 0.6, 0.4], [6, 0.4, 0.4], [7, 0.55, 0.6], [9, 0.5, 0.4], [10, 0.3, 0.5], [10, 0.7, 0.5]];
+function boxXY(i, fx = 0.5, fy = 0.5) { const k = CH.s / 4, [bx, by] = BOXES[i]; return [CH.x - CH.s / 2 + (bx + fx) * k, CH.y - CH.s / 2 + (by + fy) * k]; }
+
+// ---------- words ----------
+function font(size, weight = 800, latin = false) { return `${weight} ${size}px ${latin || LANG === 'en' ? 'NL, NK' : 'NK, NL'}`; }
+function layoutWords(text, size, maxW, weight) {
+  ctx.font = font(size, weight); const sp = ctx.measureText(' ').width, lines = [];
+  for (const raw of text.split('\n')) {
+    let cur = [], w = 0;
+    for (const word of raw.split(' ').filter(Boolean)) {
+      const ww = ctx.measureText(word).width;
+      if (cur.length && w + sp + ww > maxW) { lines.push({ words: cur, w }); cur = []; w = 0; }
+      w += (cur.length ? sp : 0) + ww; cur.push({ t: word, w: ww });
+    }
+    if (cur.length) lines.push({ words: cur, w });
+  }
+  return { lines, sp, lh: size * 1.34, size, weight };
+}
+// draw a block of words; o.reveal(i) gives 0..1 per word, o.gold(word, i) says if it is gold
+let WBOX = [], BID = 0;
+function drawBlock(L, x, yTop, o) {
+  let i = 0, y = yTop + L.lh / 2; const bid = ++BID;
+  for (const ln of L.lines) {
+    let wx = x - ln.w / 2;
+    for (const wd of ln.words) {
+      const p = o.reveal ? o.reveal(i, wd.t) : 1, gold = o.gold ? o.gold(wd.t, i) : false, a = clamp(p * 1.7) * (o.alpha ?? 1);
+      if (a > 0.002) {
+        const s = (o.dim != null ? lerp(o.dim, 1, easeBack(p)) : lerp(0.55, 1, easeBack(p))) * (o.scale ? o.scale(i) : 1);
+        const cxw = wx + wd.w / 2, yy = y + (1 - easeOut(p)) * L.size * 0.25;
+        WBOX.push({ x0: cxw - wd.w / 2 * s, x1: cxw + wd.w / 2 * s, y0: yy - L.size * 0.72 * s, y1: yy + L.size * 0.72 * s, a, b: bid, w: wd.t });
+        ctx.save(); ctx.translate(cxw, y + (1 - easeOut(p)) * L.size * 0.25); ctx.scale(s, s); ctx.globalAlpha = a;
+        ctx.font = font(L.size, L.weight, o.latin); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round'; ctx.lineWidth = L.size * 0.15; ctx.strokeStyle = INK;
+        ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = L.size * 0.3; ctx.strokeText(wd.t, 0, 0); ctx.shadowBlur = 0;
+        if (gold) {
+          const gr = ctx.createLinearGradient(0, -L.size * 0.55, 0, L.size * 0.45);
+          gr.addColorStop(0, '#FFF3C4'); gr.addColorStop(0.5, '#F8CE62'); gr.addColorStop(1, '#DB9530');
+          ctx.shadowColor = 'rgba(255,196,90,0.55)'; ctx.shadowBlur = L.size * 0.35; ctx.fillStyle = gr;
+        } else ctx.fillStyle = o.color || IVORY;
+        ctx.fillText(wd.t, 0, 0); ctx.restore();
+      }
+      wx += wd.w + L.sp; i++;
+    }
+    y += L.lh;
+  }
+  return yTop + L.lines.length * L.lh;
+}
+function itemTime(sc, it) {
+  if (it.at_word) { const w = wordAt(sc.lines[0], it.at_word) ?? wordAt(sc.lines[sc.lines.length - 1], it.at_word); if (w != null) return w - 0.08; }
+  return sc.t0 + (it.after ?? 0.15);
+}
+function goldOf(it) { const set = new Set((it.gold || []).map(bare)); return w => set.has(bare(w)); }
+
+// ---------- captions ----------
+function makeCaptions() {
+  ctx.font = font(60, 760);
+  for (const s of D.timing.sentences) {
+    const ws = s.words, wid = ws.map(wd => ctx.measureText(wd.w).width + 32);
+    for (let k = Math.ceil(ws.length / 4); k <= ws.length; k++) {   // fewest even chunks that each fit 820 px
+      const sizes = [...Array(k)].map((_, i) => Math.floor(ws.length / k) + (i < ws.length % k ? 1 : 0));
+      let i = 0, ok = true; const out = [];
+      for (const n of sizes) { const part = ws.slice(i, i + n); if (wid.slice(i, i + n).reduce((a, b) => a + b, 0) > 820 && n > 1) ok = false; out.push(part); i += n; }
+      if (ok || k === ws.length) { out.forEach(p => CAP.push({ words: p, line: s.line })); break; }
+    }
+  }
+  CAP.forEach((c, i) => { c.start = c.words[0].start - 0.04; const nx = CAP[i + 1];
+    const end = c.words[c.words.length - 1].end + 0.3; c.end = nx && nx.words[0].start - 0.04 < end + 0.6 ? nx.words[0].start - 0.04 : end; });
+}
+function captions(t, sc, k) {
+  if (sc.captions === false || ['rush', 'eye-chart', 'end'].includes(sc.fx)) return;
+  const c = CAP.find(c => t >= c.start && t < c.end); if (!c || !sc.lines.includes(c.line)) return;
+  const a = k * clamp((t - c.start) / 0.12) * clamp((c.end - t) / 0.12);
+  const L = layoutWords(c.words.map(w => w.w).join(' '), 60, 900, 760); L.sp += 12;
+  const ww = Math.max(...L.lines.map(l => l.w)) + 64, hh = L.lines.length * L.lh + 18, y0 = 1100 - hh / 2;
+  ctx.save(); ctx.globalAlpha = a * 0.62; ctx.fillStyle = PAL.strip;
+  ctx.beginPath(); ctx.roundRect(CX - ww / 2, y0, ww, hh, 28); ctx.fill(); ctx.restore();
+  drawBlock(L, CX, y0 + 9, {
+    alpha: a, dim: 1,
+    reveal: i => (t >= c.words[i].start - 0.02 ? 1 : 0.62),
+    gold: (w, i) => t >= c.words[i].start - 0.02 && t < c.words[i].end + 0.12,
+    scale: i => (t >= c.words[i].start - 0.02 && t < c.words[i].end + 0.12 ? 1.06 : 1),
+  });
+}
+
+// ---------- scenes ----------
+// every scene: art(c, glow, t, k) draws its picture; words(t, k) draws its words. k = 0..1 fade for cross-dissolves.
+const FX = {};
+FX.rush = {
+  cam: (t, s) => ({ x: 0, y: 0, z: lerp(1.18, 1.0, easeOut((t - s.t0) / 2.2)), rot: 0 }),
+  warp: (t, s) => Math.max(0, 1 - (t - s.t0) / 1.15),
+  art(c, glow, t, s, k) {
+    const p = (t - s.t0);
+    if (p < 0.9) { c.save(); c.globalAlpha = k * (1 - p / 0.9); c.strokeStyle = GOLD_HI; c.lineWidth = 8;
+      c.beginPath(); c.arc(CX, 800, 60 + p * 900, 0, 6.283); c.stroke(); c.restore(); }
+    kolam(c, t, CX, 800, 430, k * 0.16 * ease(p / 1.5));
+  },
+  words(t, s, k) {
+    const it = s.words[0], L = layoutWords(it.text, 122, 920, 850);
+    const tl = D.timing.sentences.find(x => x.line === 1).words, gold = goldOf(it);
+    drawBlock(L, CX, 440, { alpha: k, dim: 0.86,
+      reveal: i => (i === 0 ? 0.55 + 0.45 * win(t, 0, 0.35) : 0.38 + 0.62 * win(t, tl[i] ? tl[i].start - 0.05 : 0, 0.3)),
+      gold: (w, i) => gold(w) && t > (tl[i] ? tl[i].start : 0) + (it.gold_after ?? 0.4) });
+  },
+};
+function eyeHeads(t, s, k, slots) {   // headings stacked from the top of the safe zone
+  let y = 285;
+  s.words.forEach((it, j) => {
+    const sl = slots[j]; if (!sl) return;
+    const L = layoutWords(sl.join ? it.text.replace(/\n/g, ' ') : it.text, sl.size, sl.maxW ?? 920, sl.weight ?? 820), t0 = itemTime(s, it), gold = goldOf(it);
+    const yy = sl.y != null ? sl.y - L.lines.length * L.lh / 2 : y;
+    const end = drawBlock(L, sl.x ?? CX, yy, { alpha: k, reveal: () => win(t, t0, 0.45), gold: w => gold(w) && t > t0 + 0.15 });
+    if (sl.y == null) y = end + 6;
+  });
+}
+FX.eye = {
+  cam: (t, s) => ({ x: 0, y: -20 * ease((t - s.t0) / 3), z: lerp(1.0, 1.05, ease((t - s.t0) / 3)), rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0, draw = easeOut(p / 0.9), open = ease((p - 0.75) / 0.6);
+    kolam(c, t, CX, EY, 430, k * 0.15);
+    eye(c, t, { x: CX, y: EY, w: 780, draw, open, a: k, rays: ease((p - 1.2) / 0.6) });
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 104 }, { size: 100 }]); },
+};
+FX['two-lights'] = {
+  cam: () => ({ x: 0, y: 0, z: 1.02, rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0, up = ease(p / 0.8);
+    kolam(c, t, CX, EY, 430, k * 0.12);
+    eye(c, t, { x: CX, y: lerp(EY, 470, up), w: lerp(780, 300, up), a: k * lerp(1, 0.85, up), rays: 0 });
+    const tj = wordAt(3, K.jyoti), te = wordAt(3, K.isha), t2 = wordAt(3, K.two);
+    [[300, tj], [780, te]].forEach(([x, tt], i) => {
+      const hint = t2 != null ? ease((t - t2) / 0.4) * 0.45 : 0, rise = ease((t - (tt ?? 0) + 0.1) / 0.7);
+      const y = lerp(990, 690, rise);
+      if (rise > 0) { for (let j = 1; j < 7; j++) light(c, x, y + j * 26 * (1 - rise * 0.6), 7 - j * 0.8, k * 0.18 * rise); }
+      light(c, x, y, 15 + 5 * rise, k * Math.max(hint, rise));
+    });
+  },
+  words(t, s, k) {
+    const tj = wordAt(3, K.jyoti), te = wordAt(3, K.isha);
+    [[300, tj, s.words[0]], [780, te, s.words[1]]].forEach(([x, tt, it]) => {
+      const [a, bb] = it.text.split('\n'), p = win(t, (tt ?? 0) - 0.05, 0.45);
+      const L1 = layoutWords(a, 92, 440, 850), L2 = layoutWords(bb || '', 56, 440, 700);
+      const y1 = drawBlock(L1, x, 790, { alpha: k, reveal: () => p, gold: () => true });
+      drawBlock(L2, x, y1 + 8, { alpha: k, reveal: () => win(t, (tt ?? 0) + 0.35, 0.45) });
+    });
+  },
+};
+FX.merge = {
+  cam: (t, s) => ({ x: 0, y: 0, z: lerp(1.02, 1.07, ease((t - s.t0) / 3.5)), rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0, m = ease(p / 1.3), big = ease((p - 1.0) / 0.9);
+    kolam(c, t, CX, EY, 430, k * 0.14);
+    const ex = CX, ey = lerp(470, EY, big), ew = lerp(300, 780, big);
+    eye(c, t, { x: ex, y: ey, w: ew, a: k, pupil: ease((p - 1.1) / 0.5), rays: big });
+    if (m < 1) { const an = m * 5.5;
+      for (const sgn of [-1, 1]) { const r = lerp(240, 0, m), x = CX + sgn * Math.cos(an) * r, y = lerp(690, ey, m) + sgn * Math.sin(an) * r * 0.35; light(c, x, y, 17, k); } }
+    if (p > 1.15 && p < 1.9) light(c, ex, ey, 40 + (p - 1.15) * 160, k * (1 - (p - 1.15) / 0.75) * 0.8);
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 100 }, { size: 100 }]); },
+};
+FX.lamps = {
+  cam: (t, s) => ({ x: lerp(160, 0, easeOut((t - s.t0) / 2.2)), y: 0, z: 1.03, rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0, glide = lerp(240, 0, easeOut(p / 2.2)), t6 = wordAt(5, K.six) ?? s.t0 + 0.8;
+    torana(c, t, k, glide, easeOut(p / 1.6));
+    c.save(); c.globalAlpha = k;
+    if (!glow) { c.fillStyle = PAL.panel; c.beginPath(); c.roundRect(-40, 905, 1160, 120, 18); c.fill(); }
+    c.strokeStyle = 'rgba(246,200,95,0.75)'; c.lineWidth = 4; c.beginPath(); c.moveTo(-40, 905); c.lineTo(1120, 905); c.stroke();
+    for (let i = 0; i < 6; i++) diya(c, t, 140 + i * 160 + glide, 868, ease((t - t6 - i * 0.16) / 0.3), i);
+    c.restore();
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 80, maxW: 950 }]); },
+};
+function ringTau(t, s6, tb) { if (tb == null || t < tb) return t - s6; return (tb - s6) + 0.35 * (1 - Math.exp(-(t - tb) / 0.35)); }
+FX.rings = {
+  cam: (t, s) => ({ x: 0, y: 0, z: 1.0, rot: (t - s.t0) * 0.02 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0;
+    rings(c, ringTau(t, s.t0, null), k * ease(p / 0.6), null);
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 88 }]); },
+};
+FX.birth = {
+  cam: (t, s) => ({ x: 0, y: 0, z: 1.0, rot: (t - FX.birth.s6) * 0.02 }),
+  art(c, glow, t, s, k) {
+    const s6 = FX.birth.s6, tb = wordAt(7, K.born) ?? s.t0 + 0.4, tg = wordAt(7, K.planets) ?? tb + 1, tn = wordAt(7, K.you) ?? tb + 4, tp = wordAt(7, K.influence) ?? tn + 1;
+    const tau = ringTau(t, s6, tb + 0.1), bright = [...Array(9)].map((_, i) => ease((t - tg - i * 0.12) / 0.3) * (1 + 0.4 * Math.sin(t * 3 + i)));
+    const dim = lerp(1, 0.55, ease((t - tn) / 0.8));
+    rings(c, tau, k * dim, bright);
+    if (t > tb && t < tb + 0.9) { const q = (t - tb) / 0.9; light(c, RC.x, RC.y, 30 + q * 220, k * (1 - q) * 0.9);
+      c.save(); c.globalAlpha = k * (1 - q); c.strokeStyle = GOLD_HI; c.lineWidth = 6; c.beginPath(); c.arc(RC.x, RC.y, 40 + q * 420, 0, 6.283); c.stroke(); c.restore(); }
+    const drop = ease((t - tn) / 1.0);
+    if (drop > 0) {
+      const F = [CX, 1012]; c.save(); c.strokeStyle = GOLD; c.lineWidth = 3.5; c.lineCap = 'round';
+      ringLights(tau).forEach(([x, y], i) => { c.globalAlpha = k * 0.85; c.beginPath(); c.moveTo(x, y); c.lineTo(lerp(x, F[0], drop), lerp(y, F[1] - 70, drop)); c.stroke(); });
+      c.restore();
+      if (!glow) figure(c, F[0], F[1], k * drop);
+      light(c, F[0], F[1] - 60, 20, k * ease((t - tp) / 0.5) * (0.7 + 0.3 * Math.sin(t * 4)));
+    }
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 84 }]); },
+};
+FX.chart = {
+  cam: () => ({ x: 0, y: 0, z: 1.0, rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0, s6 = FX.birth.s6, tb = wordAt(7, K.born) ?? s6 + 5, from = ringLights(ringTau(t, s6, tb + 0.1));
+    kolam(c, t, CX, CH.y, 440, k * 0.1);
+    chartLines(c, CH.x, CH.y, CH.s, easeOut(p / 1.6), 5, k);
+    LIGHT_BOX.forEach(([bi, fx, fy], i) => { const [tx, ty] = boxXY(bi, fx, fy), q = ease((p - 0.6 - i * 0.1) / 0.9);
+      light(c, lerp(from[i][0], tx, q), lerp(from[i][1], ty, q), 8, k); });
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 104 }, { size: LANG === 'en' ? 58 : 70, y: CH.y, maxW: 250 }]); },
+};
+FX['chart-sweep'] = {
+  cam: (t, s) => ({ x: 0, y: 0, z: lerp(1.0, 1.04, ease((t - s.t0) / 10)), rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0, tc = wordAt(9, K.cosmic) ?? s.t0 + 8;
+    kolam(c, t, CX, CH.y, 440, k * 0.1);
+    const bi = Math.floor(p / 0.62) % 12, [bx, by] = BOXES[bi], kk = CH.s / 4;
+    c.save(); c.globalAlpha = k * 0.24 * (0.6 + 0.4 * Math.sin(p * 10)); c.fillStyle = GOLD;
+    c.fillRect(CH.x - CH.s / 2 + bx * kk + 4, CH.y - CH.s / 2 + by * kk + 4, kk - 8, kk - 8); c.restore();
+    chartLines(c, CH.x, CH.y, CH.s, 1, 5, k);
+    const P = LIGHT_BOX.map(([b2, fx, fy]) => boxXY(b2, fx, fy));
+    P.forEach(([x, y], i) => light(c, x, y, 8 + (i === Math.floor(p * 2) % 9 ? 4 : 0), k));
+    const wr = ease((t - tc + 0.3) / 2.2);   // at "cosmic": the lights join up like a line of writing
+    if (wr > 0) { c.save(); c.globalAlpha = k * 0.9; c.strokeStyle = GOLD_HI; c.lineWidth = 3.5; c.lineCap = 'round';
+      const n = P.length - 1, upto = wr * n; c.beginPath(); c.moveTo(P[0][0], P[0][1]);
+      for (let i = 1; i <= Math.ceil(upto); i++) { const f = Math.min(1, upto - (i - 1)); c.lineTo(lerp(P[i - 1][0], P[i][0], f), lerp(P[i - 1][1], P[i][1], f)); }
+      c.stroke(); c.restore(); }
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 84 }, { size: LANG === 'en' ? 52 : 72, y: CH.y, maxW: 255 }]); },
+};
+FX['eye-chart'] = {
+  cam: (t, s) => ({ x: 0, y: 0, z: lerp(1.0, 1.05, ease((t - s.t0) / 3)), rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0; kolam(c, t, CX, 760, 430, k * 0.15);
+    eye(c, t, { x: CX, y: 760, w: 800, draw: easeOut(p / 0.6), open: ease((p - 0.3) / 0.5), a: k, chart: true, rays: ease((p - 0.6) / 0.6) });
+  },
+  words(t, s, k) { eyeHeads(t, s, k, [{ size: 78, maxW: 950 }, { size: 118, y: 1028 }]); },
+};
+FX.end = {
+  cam: () => ({ x: 0, y: 0, z: 1.0, rot: 0 }),
+  art(c, glow, t, s, k) {
+    const p = t - s.t0;
+    kolam(c, t, CX, 440, 230, k * 0.2);
+    eye(c, t, { x: CX, y: 440, w: lerp(800, 320, ease(p / 0.7)), a: k, rays: 1 });
+  },
+  words(t, s, k) {
+    eyeHeads(t, s, k, [{ size: 112, y: 625 }, { size: LANG === 'en' ? 62 : 78, y: 770, join: true, maxW: 950 }]);
+    const tf = D.follow.at, f = ease((t - tf) / 0.5);
+    if (f <= 0) return;
+    const y = lerp(920, 850, f);
+    ctx.save(); ctx.globalAlpha = k * f * 0.8; ctx.fillStyle = PAL.panel; ctx.strokeStyle = 'rgba(246,200,95,0.85)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(110, y, 860, 290, 40); ctx.fill(); ctx.stroke(); ctx.restore();
+    drawBlock(layoutWords(D.follow.handle, 70, 740, 800), CX, y + 18, { alpha: k * f, latin: true, dim: 1 });
+    drawBlock(layoutWords(D.follow.text, 50, 830, 760), CX, y + 122, { alpha: k * f, dim: 1, gold: () => true });
+    const tap = (t - tf - 0.9), press = tap > 0 && tap < 0.25 ? 0.93 : 1;
+    ctx.save(); ctx.globalAlpha = k * f; ctx.translate(CX, y + 230); ctx.scale(press, press);
+    const bg = ctx.createLinearGradient(0, -36, 0, 36); bg.addColorStop(0, '#FFE39A'); bg.addColorStop(1, '#E2A53C');
+    ctx.fillStyle = bg; ctx.beginPath(); ctx.roundRect(-160, -38, 320, 76, 38); ctx.fill();
+    ctx.font = font(44, 800, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#1a0f05'; ctx.fillText(D.follow.button, 0, 2);
+    ctx.restore();
+    if (tap > 0 && tap < 0.6) { ctx.save(); ctx.globalAlpha = k * (1 - tap / 0.6) * 0.8; ctx.strokeStyle = GOLD_HI; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(CX - 160 - tap * 90, y + 192 - tap * 40, 320 + tap * 180, 76 + tap * 80, 38 + tap * 40); ctx.stroke(); ctx.restore(); }
+  },
+};
+
+FX.cover = {
+  cam: () => ({ x: 0, y: 0, z: 1.0, rot: 0 }),
+  art(c, glow, t, s, k) { kolam(c, t, CX, 900, 400, 0.16); eye(c, 2.0, { x: CX, y: 900, w: 720, a: 1, rays: 1, pupil: 0.6 }); },
+  words(t, s, k) {
+    const it = s.words[0], gold = goldOf(it);
+    drawBlock(layoutWords(it.text, 118, 960, 850), CX, 330, { gold: w => gold(w) });
+    if (s.label) { ctx.save(); ctx.fillStyle = PAL.panel; ctx.strokeStyle = 'rgba(246,200,95,0.9)'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.roundRect(CX - 130, 1130, 260, 100, 50); ctx.fill(); ctx.stroke(); ctx.restore();
+      drawBlock(layoutWords(s.label, 72, 600, 800), CX, 1132, { gold: () => true }); }
+  },
+};
+
+// ---------- frame ----------
+const XF = 0.4;   // cross-dissolve between scenes, seconds
+function camOf(t, s) { return (FX[s.fx].cam || (() => ({ x: 0, y: 0, z: 1, rot: 0 })))(t, s); }
+function sceneArt(t, s, k, zx = 1) {
+  const F = FX[s.fx], cam = camOf(t, s);
+  both((c, glow) => { c.save(); c.translate(CX, 860); c.scale(cam.z * zx, cam.z * zx); c.translate(0, 100); c.translate(-CX + cam.x * 0.2, -960 + cam.y * 0.2); F.art(c, glow, t, s, k); c.restore(); });
+}
+window.renderAt = function (t) {
+  const i = Math.max(0, SC.findIndex((s, j) => t >= s.t0 && (j === SC.length - 1 || t < SC[j + 1].t0)));
+  const s = SC[i], prev = i > 0 && t < s.t0 + XF ? SC[i - 1] : null, kIn = prev ? ease((t - s.t0) / XF) : 1;
+  const cam = camOf(t, s);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  WBOX = []; BID = 0;
+  sky(t, cam); rays(t, 1);
+  stars(t, cam, FX[s.fx].warp ? FX[s.fx].warp(t, s) : 0);
+  stageBack(t, cam);
+  both((c, glow) => { stageLights(c, t, glow); motes(c, t, 0.85); });
+  if (prev) sceneArt(t, prev, 1 - kIn, 1 + 0.08 * kIn);
+  sceneArt(t, s, kIn, prev ? 0.93 + 0.07 * kIn : 1);
+  both((c, glow) => border(c, t, glow));
+  glowFlush(1);
+  ctx.drawImage(VIG, 0, 0);
+  if (prev) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; light(ctx, CX, 800, 70, 0.4 * Math.sin(Math.PI * kIn)); ctx.restore(); }
+  thoranam(t);
+  if (prev) FX[prev.fx].words(t, prev, 1 - kIn);
+  FX[s.fx].words(t, s, kIn);
+  if (prev) captions(t, prev, 1 - kIn);
+  captions(t, s, kIn);
+  ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.07; ctx.fillStyle = ctx.createPattern(DITHER, 'repeat'); ctx.fillRect(0, 0, W, H); ctx.restore();
+  if (SAFE) {   // check view only, never in the reel
+    ctx.save(); ctx.fillStyle = 'rgba(255,0,0,0.22)'; ctx.fillRect(0, 0, W, 269); ctx.fillRect(0, 1248, W, H - 1248);
+    ctx.fillRect(0, 0, 65, H); ctx.fillRect(1015, 0, 65, H); ctx.fillRect(850, 1152, 230, H - 1152);
+    ctx.strokeStyle = 'rgba(0,255,255,0.7)'; ctx.lineWidth = 3; ctx.strokeRect(34, 285, 1012, 1350); ctx.restore();
+  }
+};
+window.renderCover = function (label) {
+  const s = { ...SC[0], fx: 'cover', label, t0: 0 };
+  ctx.setTransform(1, 0, 0, 1, 0, 0); const cam = { x: 0, y: 0, z: 1, rot: 0 };
+  WBOX = []; sky(0, cam); rays(2.0, 1); stars(2.0, cam, 0); stageBack(2.0, cam); both((c, glow) => { stageLights(c, 2.0, glow); motes(c, 2.0, 0.85); });
+  sceneArt(2.0, s, 1); both((c, glow) => border(c, 0.4, glow)); glowFlush(1); ctx.drawImage(VIG, 0, 0); thoranam(2.0); FX.cover.words(2.0, s, 1);
+  ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.07; ctx.fillStyle = ctx.createPattern(DITHER, 'repeat'); ctx.fillRect(0, 0, W, H); ctx.restore();
+  if (SAFE) { ctx.save(); ctx.strokeStyle = 'rgba(0,255,255,0.8)'; ctx.lineWidth = 4; ctx.strokeRect(2, 240, 1076, 1440); ctx.restore(); }
+};
+let PREV = null;
+window.auditAt = function (t) {   // draws frame t, then returns the word boxes and simple picture numbers
+  window.renderAt(t);
+  const sm = window.__sm || (window.__sm = mk(108, 192)), sc = sm.getContext('2d', { willReadFrequently: true });
+  sc.drawImage(cv, 0, 0, 108, 192); const d = sc.getImageData(0, 0, 108, 192).data, lum = new Float32Array(108 * 192);
+  for (let i = 0; i < lum.length; i++) lum[i] = 0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2];
+  const band = (r0, r1) => { let s1 = 0, s2 = 0, n = 0; for (let y = r0; y < r1; y++) for (let x = 0; x < 108; x++) { const v = lum[y * 108 + x]; s1 += v; s2 += v * v; n++; }
+    const m = s1 / n; return [+m.toFixed(1), +Math.sqrt(Math.max(0, s2 / n - m * m)).toFixed(1)]; };
+  let diff = 0; if (PREV) { for (let i = 0; i < lum.length; i++) diff += Math.abs(lum[i] - PREV[i]); diff /= lum.length; } PREV = lum;
+  return { boxes: WBOX.map(b => ({ ...b, x0: +b.x0.toFixed(0), x1: +b.x1.toFixed(0), y0: +b.y0.toFixed(0), y1: +b.y1.toFixed(0), a: +b.a.toFixed(2) })),
+    top: band(0, 27), mid: band(27, 125), bottom: band(125, 192), all: band(0, 192), diff: +diff.toFixed(2) };
+};
+window.setup = async function (data) {
+  D = data; TOTAL = data.total; SAFE = !!data.safe; PAL = PALS[data.palette] || PALS.indigo; LANG = data.lang || 'kn'; K = KWS[LANG] || KWS.kn;
+  await document.fonts.load('800 60px NK', 'ಕನ್ನಡ'); await document.fonts.load('800 60px NL', 'Follow @a'); await document.fonts.ready;
+  SC = data.scenes.map((s, i) => ({ ...s, t0: i === 0 ? 0 : Math.max(0, lineStart(s.lines[0]) - 0.22) }));
+  FX.birth.s6 = (SC.find(s => s.fx === 'rings') || SC[0]).t0;
+  makeStatic(); makeStage(); makeCaptions();
+  return { scenes: SC.map(s => [s.n, s.fx, +s.t0.toFixed(2)]), captions: CAP.length, kannada: document.fonts.check('800 60px NK', 'ಕನ್ನಡ') };
+};
+</script></body></html>

@@ -38,6 +38,7 @@ jobs:
           if [ -z "$JOB" ]; then echo "nothing due today"; echo "none=1" >> "$GITHUB_OUTPUT"; exit 0; fi
           printf '%s' "$JOB" > job.json
           echo "id=$(python3 -c 'import json;print(json.load(open("job.json"))["id"])')" >> "$GITHUB_OUTPUT"
+          echo "kind=$(python3 -c 'import json;print(json.load(open("job.json")).get("kind","ai"))')" >> "$GITHUB_OUTPUT"
           cat job.json
 
       - name: Mark running
@@ -49,6 +50,8 @@ jobs:
 
       - name: Push the engine notebook to Kaggle
         if: steps.pick.outputs.none != '1'
+        env:
+          ENGINE_REF: ${{ github.sha }}   # Kannada astrology items take astro/ from this commit
         run: |
           python3 scripts/make_kernel.py job.json build/kernel "$KAGGLE_USERNAME/$KERNEL_SLUG"
           # No --accelerator flag: with it, T4 runs sat in Kaggle's queue for hours; "enable_gpu": true
@@ -88,9 +91,10 @@ jobs:
           ls -la out
           test -s out/reel.mp4
 
+      # Kannada astrology reels are not published on GitHub (a public repo): they are emailed to Nandan only.
       - name: Publish as a release
         id: rel
-        if: success() && steps.pick.outputs.none != '1'
+        if: success() && steps.pick.outputs.none != '1' && steps.pick.outputs.kind != 'astro-kn'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           ID="${{ steps.pick.outputs.id }}"
@@ -105,7 +109,7 @@ jobs:
         if: always() && steps.pick.outputs.none != '1'
         run: |
           git pull -q --rebase || true
-          if [ -n "${{ steps.rel.outputs.page }}" ]; then
+          if [ -n "${{ steps.rel.outputs.page }}" ] || { [ "${{ steps.pick.outputs.kind }}" = astro-kn ] && [ -s out/reel.mp4 ]; }; then
             python3 scripts/queue_tool.py mark "${{ steps.pick.outputs.id }}" done "${{ steps.rel.outputs.page }}"
             python3 scripts/progress.py "${{ steps.pick.outputs.id }}" done || true
           else
@@ -115,7 +119,7 @@ jobs:
           git commit -qam "queue: ${{ steps.pick.outputs.id }} finished" && git push || true
 
       - name: Refresh the website so the new reel plays there
-        if: success() && steps.pick.outputs.none != '1'
+        if: success() && steps.pick.outputs.none != '1' && steps.pick.outputs.kind != 'astro-kn'
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh workflow run pages.yml --ref main
 
@@ -128,4 +132,5 @@ jobs:
           REEL_PAGE: ${{ steps.rel.outputs.page }}
           REEL_FILE: ${{ steps.rel.outputs.file }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          KAGGLE_KERNEL: ${{ env.KAGGLE_USERNAME }}/${{ env.KERNEL_SLUG }}
         run: python3 scripts/send_mail.py job.json
